@@ -530,7 +530,7 @@ function historial(pid, lidActual) {
   const prev = S.items.filter(x => x.producto_id === pid && x.lista_id !== lidActual).map(x => ({ ...x, f: byId(S.listas, x.lista_id)?.fecha || '' })).sort((a, b) => b.f.localeCompare(a.f));
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
-// ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada 3 días) ----------
+// ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada mañana) ----------
 const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú', exito: 'Éxito', carulla: 'Carulla' }; // Éxito y Carulla: solo ofertas de sus correos
 const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
 // Mejor opción en internet. Si se conoce el tamaño, compara por precio por gramo/ml/unidad (evita comparar 500 g con 1 kg).
@@ -586,7 +586,7 @@ function dondeBaratoHTML() {
     ${tiendas.length ? tiendas.map(([t, rs, ah]) => `<details class="ruta"><summary><b>${TIENDAS_WEB[t] || t}</b> · ${rs.length} producto${rs.length > 1 ? 's' : ''} · ahorran <b class="pos">${fmt(ah)}</b></summary>${rs.map(linea).join('')}</details>`).join('') : '<p class="muted small">Por ahora lo que compran ya está a buen precio donde lo compran. 👍</p>'}</div>
   ${top.length ? `<div class="card"><h3>⭐ Lo que más compran</h3><div class="list">${top.map(r => `<div class="it"><div style="flex:1"><div class="t">${esc(r.p.nombre)}</div><div class="s">${r.veces} ${r.veces > 1 ? 'veces' : 'vez'} · más barato en <b>${TIENDAS_WEB[r.m.mejor.tienda]}</b> a ${fmt(r.m.mejor.precio)}</div></div></div>`).join('')}</div></div>` : ''}
   ${c.bajaron.length + c.subieron.length ? `<div class="card"><h3>📉 Cambios de precio (última semana)</h3>${c.bajaron.map(cambio).join('')}${c.subieron.map(cambio).join('')}</div>` : ''}
-  <p class="small muted" style="margin:0 4px 12px">Precios de internet de D1, Jumbo, Olímpica y Supermú, y ofertas de Éxito y Carulla que llegan al correo. Se revisan solos cada 3 días${ult ? ' · última vez ' + new Date(ult).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : ''}. Pueden variar un poco en la tienda física. <a href="#" id="pw-ya">Revisar ahora</a></p>`;
+  <p class="small muted" style="margin:0 4px 12px">Precios de internet de D1, Jumbo, Olímpica y Supermú, y ofertas de Éxito y Carulla que llegan al correo. Se revisan solos cada mañana a las 6${ult ? ' · última vez ' + new Date(ult).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : ''}. Pueden variar un poco en la tienda física. <a href="#" id="pw-ya">Revisar ahora</a></p>`;
 }
 async function revisarPreciosYa(btn) {
   btn.textContent = 'Revisando… (puede tardar un minuto)';
@@ -598,7 +598,7 @@ const AYUDA_MERCADO = {
   elegir: 'Antes de salir: busca lo que necesitan y toca <b>+</b> para agregarlo a la lista.',
   lista: 'Lo que van a comprar y cuánto costaría. Puedes cambiar cantidades aquí.',
   tienda: 'En la tienda: marca ✓ cada cosa al echarla al carro. Si dudas de un precio, usa <b>¿Está barato?</b>. Al pagar, sube la foto de la factura.',
-  precios: 'Dónde está más barato lo que ustedes compran: D1, Jumbo, Olímpica y Supermú (se revisa solo cada 3 días) y las tiendas que han visitado.',
+  precios: 'Dónde está más barato lo que ustedes compran: D1, Jumbo, Olímpica y Supermú (se revisa solo cada mañana) y las tiendas que han visitado.',
 };
 function vMercado(v) {
   const L = lista();
@@ -1092,7 +1092,7 @@ function contextoMercado() {
     const h = S.items.filter(x => x.producto_id === p.id && (x.comprado || lst(x.lista_id)?.cerrada)).map(x => `${lst(x.lista_id)?.fecha || '?'} ${tiendaDe(x)} ${n(x.precio)}`).sort().reverse().slice(0, 4);
     L.push(`${p.nombre} | ${p.categoria || ''} | ${p.tienda || '-'} | ${n(p.precio)} | ${p.unidad || ''}${h.length ? ' | ' + h.join(', ') : ''}`);
   });
-  const rw = ahorroRecs().slice(0, 40); if (rw.length) { L.push('\n## Precios en internet (D1, Jumbo, Olímpica, Supermú; revisados cada 3 días). Producto [veces comprado]: tienda precio (presentación)'); rw.forEach(r => L.push(`${r.p.nombre} [${r.veces}] (ellos pagan ${n(r.p.precio)} en ${r.p.tienda || '?'}): ` + r.m.todas.map(w => `${TIENDAS_WEB[w.tienda]} ${n(w.precio)} (${w.nombre_web})`).join(' < '))); }
+  const rw = ahorroRecs().slice(0, 40); if (rw.length) { L.push('\n## Precios en internet (D1, Jumbo, Olímpica, Supermú; revisados cada día). Producto [veces comprado]: tienda precio (presentación)'); rw.forEach(r => L.push(`${r.p.nombre} [${r.veces}] (ellos pagan ${n(r.p.precio)} en ${r.p.tienda || '?'}): ` + r.m.todas.map(w => `${TIENDAS_WEB[w.tienda]} ${n(w.precio)} (${w.nombre_web})`).join(' < '))); }
   return L.join('\n');
 }
 
