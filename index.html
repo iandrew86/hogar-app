@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hogar</title>
+<meta name="theme-color" content="#5b4b8a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="login" class="hidden">
+  <div class="card login">
+    <h1>Hogar</h1>
+    <p class="muted">Finanzas y mercado de la casa</p>
+    <input id="lg-email" type="email" placeholder="Correo" autocomplete="email">
+    <input id="lg-pass" type="password" placeholder="Contraseña (mínimo 6)" autocomplete="current-password">
+    <button id="lg-in" class="btn primary">Entrar</button>
+    <button id="lg-up" class="btn">Crear cuenta</button>
+    <p id="lg-msg" class="muted small"></p>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="row between">
+      <button id="m-prev" class="icon">‹</button>
+      <strong id="m-label"></strong>
+      <button id="m-next" class="icon">›</button>
+    </div>
+  </header>
+  <main id="view"></main>
+  <button id="fab" class="fab" title="Registrar">+</button>
+  <nav>
+    <button data-tab="inicio" class="on">Inicio</button>
+    <button data-tab="movs">Movimientos</button>
+    <button data-tab="mercado">Mercado</button>
+    <button data-tab="deudas">Deudas</button>
+    <button data-tab="mas">Más</button>
+  </nav>
+</div>
+
+<dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
