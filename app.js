@@ -5,6 +5,7 @@ const sb = supabase.createClient(SB_URL, SB_KEY);
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const precioTxt = n => +n ? fmt(n) : '<span class="chip up">sin precio aún</span>';
 const fmt = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -497,7 +498,7 @@ const step = u => (u === 'kg' || u === 'lb') ? 0.5 : 1;
 function grupoKey(p) { return ((p.grupo || p.nombre).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) + '|' + (p.unidad || ''); }
 function comparativo() {
   const g = {};
-  S.productos.forEach(p => (g[grupoKey(p)] ||= []).push(p));
+  S.productos.filter(p => +p.precio).forEach(p => (g[grupoKey(p)] ||= []).push(p));
   const res = {};
   Object.values(g).forEach(arr => { if (arr.length < 2) return; const min = arr.reduce((a, b) => +a.precio <= +b.precio ? a : b); arr.forEach(p => res[p.id] = { min, ahorro: +p.precio - +min.precio, n: arr.length }); });
   return res;
@@ -516,7 +517,7 @@ function vMercado(v) {
   const L = lista();
   if (!L) { v.innerHTML = `<div class="card"><p>No hay listas.</p><button class="btn primary" id="nl">Nueva lista</button> <button class="btn" id="fac">📷 Subir factura</button></div>`; $('#nl').onclick = nuevaLista; $('#fac').onclick = () => subirFactura(null); return; }
   const its = itemsDe(L.id), map = Object.fromEntries(its.map(x => [x.producto_id, x]));
-  const total = its.reduce((s, x) => s + x.cantidad * x.precio, 0);
+  const total = its.reduce((s, x) => s + x.cantidad * x.precio, 0), sinP = its.filter(x => !+x.precio).length;
   const carro = its.filter(x => x.comprado).reduce((s, x) => s + x.cantidad * x.precio, 0);
   const pres = +L.presupuesto || 0, p = pres ? total / pres : 0;
   const comp = comparativo();
@@ -524,7 +525,7 @@ function vMercado(v) {
   v.innerHTML = `
   <div class="card sticky-total">
     <div class="row between"><select id="ml" style="flex:1">${S.listas.map(l => `<option value="${l.id}" ${l.id === L.id ? 'selected' : ''}>${esc(l.nombre || 'Lista')} · ${l.fecha}${l.cerrada ? ' ✓' : ''}</option>`).join('')}</select><button class="btn sm" id="nl">Nueva</button></div>
-    <div class="row between" style="margin-top:8px"><span>Costaría <b>${fmt(total)}</b> · ya en el carro ${fmt(carro)}</span><button class="btn sm" id="pres">${pres ? 'Límite ' + fmt(pres) : 'Poner límite'}</button></div>
+    <div class="row between" style="margin-top:8px"><span>Costaría <b>${fmt(total)}</b>${sinP ? ` <span class="small muted">+ ${sinP} sin precio</span>` : ''} · ya en el carro ${fmt(carro)}</span><button class="btn sm" id="pres">${pres ? 'Límite ' + fmt(pres) : 'Poner límite'}</button></div>
     ${pres ? `<div class="bar ${p > 1 ? 'over' : ''}"><div style="width:${Math.min(100, p * 100)}%;${p >= .9 && p <= 1 ? 'background:#e9b44c' : ''}"></div></div>` : ''}
     <p class="small muted" style="margin:6px 0 0">Saldo del mes en finanzas: <b class="${t.saldo < 0 ? 'neg' : ''}">${fmt(t.saldo)}</b>${L.cerrada ? ' · <span class="chip cheap">Compra cerrada y registrada</span>' : ''}</p>
   </div>
@@ -553,7 +554,7 @@ function vMercado(v) {
     <div class="card list">${prods.map(pr => {
       const e = map[pr.id], c = comp[pr.id];
       const tag = c ? (c.min.id === pr.id ? '<span class="chip cheap">Más barato</span>' : `<span class="chip up">${fmt(c.ahorro)} más caro que ${esc(c.min.tienda)}</span>`) : '';
-      return `<div class="it"><div style="flex:1" data-ep="${pr.id}"><div class="t">${esc(pr.nombre)}</div><div class="s">${fmt(pr.precio)}${pr.unidad ? ' / ' + esc(pr.unidad) : ''} · ${esc(pr.tienda || '')} ${tag}</div></div>
+      return `<div class="it"><div style="flex:1" data-ep="${pr.id}"><div class="t">${esc(pr.nombre)}</div><div class="s">${precioTxt(pr.precio)}${pr.unidad ? ' / ' + esc(pr.unidad) : ''} · ${esc(pr.tienda || '')} ${tag}</div></div>
       <div class="qty"><button data-q="${pr.id}" data-d="-1">−</button><span>${e ? +e.cantidad : 0}</span><button data-q="${pr.id}" data-d="1">+</button></div></div>`;
     }).join('') || '<p class="muted">Sin productos. Toca + para crear uno.</p>'}</div>`;
     $('#fb').oninput = e => { S.fBus = e.target.value; clearTimeout(S._fb); S._fb = setTimeout(() => { vMercado(v); const i = $('#fb'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 350); };
@@ -574,7 +575,7 @@ function vMercado(v) {
       $('#eb-foto').onclick = () => fotoEtiqueta(L);
       $('#eb-txt').onclick = () => estaBarato(L, {});
       $('#lt').onchange = async e => { L.tienda = e.target.value.trim(); await q(sb.from('listas').update({ tienda: L.tienda }).eq('id', L.id)); };
-      mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
+      mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; if (c.checked && !+x.precio && !(await pedirPrecio(L, x))) { c.checked = false; return; } x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
       if ($('#cc')) $('#cc').onclick = () => cerrarCompra(L, carro || total);
       return;
     }
@@ -584,14 +585,14 @@ function vMercado(v) {
       if (c && c.min.id !== pr.id) { ahorroPosible += c.ahorro * x.cantidad; extra += ` <button class="btn sm" data-sw="${pr.id}" data-to="${c.min.id}">Cambiar a ${esc(c.min.tienda)} (−${fmt(c.ahorro)})</button>`; }
       if (h) { const dif = +pr.precio - +h.ultimo.precio; extra += ` <span class="chip ${dif > 0 ? 'up' : dif < 0 ? 'cheap' : ''}">Última vez ${h.ultimo.f}: ${fmt(h.ultimo.precio)}</span>`; }
       return `<div class="it ${x.comprado ? 'done' : ''}"><input type="checkbox" style="width:22px;height:22px" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}>
-      <div style="flex:1"><div class="t">${esc(pr.nombre)}</div><div class="s">${fmt(x.precio)} × ${+x.cantidad} = ${fmt(x.precio * x.cantidad)} · ${esc(pr.tienda || '')}${extra}</div></div>
+      <div style="flex:1"><div class="t">${esc(pr.nombre)}</div><div class="s">${+x.precio ? `${fmt(x.precio)} × ${+x.cantidad} = ${fmt(x.precio * x.cantidad)}` : precioTxt(0) + ' × ' + +x.cantidad} · ${esc(pr.tienda || '')}${extra}</div></div>
       <div class="qty"><button data-q="${pr.id}" data-d="-1">−</button><span>${+x.cantidad}</span><button data-q="${pr.id}" data-d="1">+</button></div></div>`;
     }).join('')}</div></div>`).join('') || '<div class="card muted">La lista está vacía. Ve a "1. ¿Qué necesitamos?" y toca + en lo que falta.</div>';
     mv.innerHTML += `<div class="card">
       ${ahorroPosible > 0 ? `<p>Si cambias a la opción más barata ahorras <b class="pos">${fmt(ahorroPosible)}</b>.</p>` : ''}
       <div class="row wrap"><button class="btn" id="qc">Quitar lo comprado</button><button class="btn danger" id="vc">Vaciar lista</button>
       ${L.cerrada ? '' : '<button class="btn acc" id="cc">Cerrar compra y registrar gasto</button>'}</div></div>`;
-    mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
+    mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; if (c.checked && !+x.precio && !(await pedirPrecio(L, x))) { c.checked = false; return; } x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
     mv.querySelectorAll('[data-sw]').forEach(b => b.onclick = async () => {
       const x = map[b.dataset.sw], to = byId(S.productos, b.dataset.to);
       await q(sb.from('lista_items').delete().eq('lista_id', L.id).eq('producto_id', x.producto_id));
@@ -605,7 +606,7 @@ function vMercado(v) {
 
   if (S.mTab === 'precios') {
     const g = {};
-    S.productos.forEach(p => (g[grupoKey(p)] ||= []).push(p));
+    S.productos.filter(p => +p.precio).forEach(p => (g[grupoKey(p)] ||= []).push(p));
     const multi = Object.values(g).filter(a => a.length > 1);
     const tiendaGasto = {};
     S.items.forEach(x => { const pr = byId(S.productos, x.producto_id), l = byId(S.listas, x.lista_id); if (pr && l?.cerrada) tiendaGasto[pr.tienda] = (tiendaGasto[pr.tienda] || 0) + x.cantidad * x.precio; });
@@ -712,8 +713,8 @@ function revisarFactura(L, d) {
       const tl = tienda.toLowerCase(), now = new Date().toISOString();
       for (const [i, x] of its.filter(x => x.nombre).entries()) {
         const n = x.nombre.toLowerCase();
-        let pr = S.productos.find(p => p.nombre.toLowerCase() === n && (p.tienda || '').toLowerCase() === tl);
-        if (pr) await q(sb.from('productos').update({ precio: x.precio_unitario, actualizado: now }).eq('id', pr.id));
+        let pr = S.productos.find(p => p.nombre.toLowerCase() === n && (p.tienda || '').toLowerCase() === tl) || S.productos.find(p => p.nombre.toLowerCase() === n && (!p.tienda || !+p.precio));
+        if (pr) { const upd = { precio: x.precio_unitario, actualizado: now, ...(pr.tienda ? {} : { tienda }) }; Object.assign(pr, upd); await q(sb.from('productos').update(upd).eq('id', pr.id)); }
         else {
           const otro = S.productos.find(p => p.nombre.toLowerCase() === n);
           pr = { id: 'p' + Date.now().toString(36) + i, nombre: x.nombre, precio: x.precio_unitario, unidad: x.unidad || '', categoria: otro?.categoria || x.categoria || 'Despensa', tienda, grupo: otro ? (otro.grupo || otro.nombre) : '', actualizado: now };
@@ -733,7 +734,7 @@ function formProducto(p = {}) {
   const edit = !!p.id, F = $('#dlg-form');
   F.innerHTML = `<h3 style="margin-top:0">${edit ? 'Editar' : 'Nuevo'} producto</h3>
     <label>Nombre</label><input id="pp-n" value="${esc(p.nombre || '')}">
-    <div class="row"><div style="flex:1"><label>Precio</label><input id="pp-p" inputmode="numeric" value="${p.precio ? Math.round(p.precio) : ''}"></div>
+    <div class="row"><div style="flex:1"><label>Precio <span class="muted small">(si no lo sabes, déjalo vacío)</span></label><input id="pp-p" inputmode="numeric" placeholder="Sin precio aún" value="${p.precio ? Math.round(p.precio) : ''}"></div>
     <div style="flex:1"><label>Unidad</label><select id="pp-u">${['', 'und', 'lb', 'kg'].map(u => `<option value="${u}" ${p.unidad === u ? 'selected' : ''}>${u || 'empaque'}</option>`).join('')}</select></div></div>
     <label>Categoría</label><select id="pp-c">${CAT_MERCADO.map(c => `<option ${p.categoria === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <label>Tienda</label><input id="pp-t" list="dl-t" value="${esc(p.tienda || '')}"><datalist id="dl-t">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
@@ -994,7 +995,7 @@ function contextoMercado() {
   S.listas.slice(0, 15).forEach(l => { const t = compras.filter(x => x.lista_id === l.id).reduce((s, x) => s + x.cantidad * x.precio, 0); L.push(`${l.fecha || ''} | ${l.nombre} | ${l.tienda || '-'} | ${n(t)} | ${+l.presupuesto ? n(l.presupuesto) : '-'}${l.cerrada ? '' : ' (abierta)'}`); });
   const porT = {}; compras.forEach(x => { const t = tiendaDe(x), o = porT[t] = porT[t] || { v: 0, k: 0 }; o.v += x.cantidad * x.precio; o.k++; });
   L.push('Total comprado por tienda (todas las listas): ' + Object.entries(porT).sort((a, b) => b[1].v - a[1].v).map(([t, o]) => `${t} ${n(o.v)} (${o.k} productos)`).join('; '));
-  const g = {}; S.productos.forEach(p => (g[grupoKey(p)] ||= []).push(p));
+  const g = {}; S.productos.filter(p => +p.precio).forEach(p => (g[grupoKey(p)] ||= []).push(p));
   const multi = Object.values(g).filter(a => a.length > 1);
   L.push('\n## Mismo producto en varias tiendas (precio actual por unidad, de más barato a más caro)');
   L.push(multi.length ? multi.map(a => [...a].sort((x, y) => x.precio - y.precio)).map(a => `${a[0].grupo || a[0].nombre}${a[0].unidad ? ' (' + a[0].unidad + ')' : ''}: ` + a.map(p => `${p.tienda || '?'} ${n(p.precio)}${p.nombre !== (a[0].grupo || a[0].nombre) ? ' [' + p.nombre + ']' : ''}`).join(' < ')).join('\n') : 'Ninguno todavía: solo hay comparación cuando el mismo producto se registra en dos tiendas (o se les pone el mismo "Comparar con").');
@@ -1012,7 +1013,7 @@ const normN = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u03
 function parecidos(nombre, iguales = []) {
   const ws = normN(nombre).split(/\s+/).filter(w => w.length > 2); const ig = new Set(iguales.map(normN));
   return S.productos.map(p => { const pw = normN(p.nombre); const sc = ig.has(pw) ? 2 : ws.length ? ws.filter(w => pw.includes(w)).length / ws.length : 0; return { p, sc }; })
-    .filter(x => x.sc >= 0.6).sort((a, b) => b.sc - a.sc || a.p.precio - b.p.precio).slice(0, 8).map(x => x.p);
+    .filter(x => x.sc >= 0.6 && +x.p.precio).sort((a, b) => b.sc - a.sc || a.p.precio - b.p.precio).slice(0, 8).map(x => x.p);
 }
 function fotoEtiqueta(L) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
@@ -1064,8 +1065,8 @@ function estaBarato(L, d) {
     await asegurarTienda(tienda);
     if (L.tienda !== tienda && !L.cerrada) { L.tienda = tienda; await sb.from('listas').update({ tienda }).eq('id', L.id); }
     const now = new Date().toISOString(), base = match[0];
-    let pr = S.productos.find(p => normN(p.nombre) === normN(nombre) && normN(p.tienda) === normN(tienda));
-    if (pr) { pr.precio = precio; pr.actualizado = now; await q(sb.from('productos').update({ precio, actualizado: now }).eq('id', pr.id)); }
+    let pr = S.productos.find(p => normN(p.nombre) === normN(nombre) && normN(p.tienda) === normN(tienda)) || S.productos.find(p => normN(p.nombre) === normN(nombre) && (!p.tienda || !+p.precio));
+    if (pr) { const upd = { precio, actualizado: now, ...(pr.tienda ? {} : { tienda }) }; Object.assign(pr, upd); await q(sb.from('productos').update(upd).eq('id', pr.id)); const it = S.items.find(x => x.lista_id === L.id && x.producto_id === pr.id && !+x.precio); if (it) { it.precio = precio; await sb.from('lista_items').update({ precio }).eq('lista_id', L.id).eq('producto_id', pr.id); } }
     else {
       pr = { id: 'p' + Date.now().toString(36), nombre, precio, unidad: d.unidad || base?.unidad || 'und', categoria: base?.categoria || d.categoria || 'Despensa', tienda, grupo: base ? (base.grupo || base.nombre) : '', actualizado: now };
       await q(sb.from('productos').insert(pr)); S.productos.push(pr);
@@ -1080,4 +1081,13 @@ function estaBarato(L, d) {
     await q(sb.from('lista_items').upsert(row)); if (e0) Object.assign(e0, row); else S.items.push(row);
     $('#dlg').close(); toast('Echado al carro 🛒'); render();
   };
+}
+// Producto sin precio: al marcarlo en el carro se pide el precio y queda guardado para esa tienda.
+async function pedirPrecio(L, x) {
+  const pr = byId(S.productos, x.producto_id);
+  const r = await pedir(`¿Cuánto cuesta ${pr?.nombre || 'este producto'}?`, [{ label: `Precio${L.tienda ? ' en ' + L.tienda : ''} (por unidad)`, valor: '', num: true }]);
+  const precio = r && Number(String(r[0]).replace(/[^\d]/g, '')); if (!precio) return false;
+  x.precio = precio; await q(sb.from('lista_items').update({ precio }).eq('lista_id', L.id).eq('producto_id', x.producto_id));
+  if (pr && !+pr.precio) { const upd = { precio, actualizado: new Date().toISOString(), ...(pr.tienda || !L.tienda ? {} : { tienda: L.tienda }) }; Object.assign(pr, upd); await q(sb.from('productos').update(upd).eq('id', pr.id)); }
+  return true;
 }
