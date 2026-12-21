@@ -14,7 +14,7 @@ const AMBITOS = { hogar: 'Casa (gastos del hogar)', catalogo: 'Catálogo de Áng
 const HORMIGA = 20000;
 
 const S = {
-  tab: localStorage.getItem('h-tab') || 'inicio',
+  tab: localStorage.getItem('h-tab') || 'inicio', detalle: !!localStorage.getItem('h-det'), tienda: false,
   mes: today().slice(0, 7),
   personas: [], cuentas: [], categorias: [], deudas: [], obligaciones: [],
   movs: [], movsPrev: [],
@@ -23,7 +23,11 @@ const S = {
   filtro: { persona: '', cuenta: '', tipo: '', q: '' },
 };
 
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), 2600); }
+function toast(msg, undo) {
+  const t = $('#toast'); t.innerHTML = esc(msg) + (undo ? ' <button class="btn sm" id="t-undo" style="margin-left:8px">Deshacer</button>' : '');
+  t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), undo ? 6000 : 2600);
+  if (undo) $('#t-undo').onclick = async () => { t.classList.add('hidden'); await undo(); };
+}
 async function q(p) { const { data, error } = await p; if (error) { toast('Error: ' + error.message); throw error; } return data; }
 const byId = (arr, id) => arr.find(x => x.id == id);
 const nom = (arr, id) => byId(arr, id)?.nombre || '';
@@ -34,7 +38,9 @@ function mesMover(m, d) { let [y, mo] = m.split('-').map(Number); mo += d; while
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return showLogin();
-  const miembro = await sb.from('miembros').select('email').limit(1);
+  const miembro = await sb.from('miembros').select('*');
+  S.email = session.user.email.toLowerCase();
+  S.yoNombre = (miembro.data || []).find(m => m.email.toLowerCase() === S.email)?.persona;
   if (!miembro.data?.length) { showLogin('Tu cuenta existe pero todavía no está autorizada en el hogar. Pide que la activen.'); return; }
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   await loadBase(); await loadMes(); render();
@@ -64,13 +70,14 @@ async function loadBase() {
   ]);
   S.items = await q(sb.from('lista_items').select('*'));
   if (!S.listaId || !byId(S.listas, S.listaId)) S.listaId = S.listas[0]?.id;
+  S.yo = S.personas.find(p => p.nombre === S.yoNombre) || null;
 }
 async function loadMes() {
   const [a, b] = mesRango(S.mes), [pa, pb] = mesRango(mesMover(S.mes, -1));
   [S.movs, S.movsPrev, S.allMovs] = await Promise.all([
     q(sb.from('movimientos').select('*').gte('fecha', a).lte('fecha', b).order('fecha', { ascending: false }).order('id', { ascending: false })),
     q(sb.from('movimientos').select('tipo,valor,categoria_id').gte('fecha', pa).lte('fecha', pb)),
-    q(sb.from('movimientos').select('tipo,valor,fecha,cuenta_id,cuenta_destino_id')),
+    q(sb.from('movimientos').select('id,tipo,valor,fecha,cuenta_id,cuenta_destino_id,descripcion,categoria_id,persona_id').order('id', { ascending: false }).limit(2000)),
   ]);
 }
 
@@ -78,13 +85,13 @@ async function loadMes() {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; localStorage.setItem('h-tab', S.tab); render(); scrollTo(0, 0); });
 $('#m-prev').onclick = async () => { S.mes = mesMover(S.mes, -1); await loadMes(); render(); };
 $('#m-next').onclick = async () => { S.mes = mesMover(S.mes, 1); await loadMes(); render(); };
-$('#fab').onclick = () => S.tab === 'mercado' ? formProducto() : formMov();
+$('#fab').onclick = () => S.tab === 'mercado' ? formProducto() : formRapido({ tipo: 'gasto' });
 
 function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
-  $('#fab').textContent = S.tab === 'mercado' ? '+ Producto' : '+ Registrar';
+  $('#fab').textContent = S.tab === 'mercado' ? '+ Producto' : '+ Gasté';
   $('#fab').classList.toggle('hidden', S.tab === 'mas' || S.tab === 'deudas');
   $('header').classList.toggle('hidden', !['inicio', 'movs'].includes(S.tab));
   const v = $('#view');
@@ -107,8 +114,92 @@ function cmp(a, b, invert) {
 }
 
 // ---------- Botones de registro ----------
-const QUICK = `<div class="quick"><button class="btn acc" data-nuevo="gasto">− Registrar gasto</button><button class="btn primary" data-nuevo="ingreso">+ Registrar ingreso</button><button class="btn" data-nuevo="retiro">Retiro / transferencia</button></div>`;
-function bindQuick(v) { v.querySelectorAll('[data-nuevo]').forEach(b => b.onclick = () => formMov({ tipo: b.dataset.nuevo })); }
+const ICONOS = { 'Mercado': '🛒', 'Transporte y gasolina': '⛽', 'Domicilios y restaurantes': '🍔', 'Café y snacks': '☕', 'Salud': '💊', 'Servicios públicos': '💡', 'Hogar y mantenimiento': '🏠', 'Ropa y calzado': '👕', 'Educación Samuel': '🎒', 'Diezmo y ofrendas': '⛪', 'Deudas y tarjetas': '💳', 'Mascota': '🐶', 'Ocio': '🎉', 'Familia': '👨‍👩‍👦', 'Suscripciones': '📺', 'Seguros': '🛡️', 'Vivienda': '🔑', 'Impuestos': '🧾', 'Proveedores catálogo': '📦', 'Empresa': '💼', 'Apartamento Los Árboles': '🏢', 'Otros': '➕',
+  'Sueldo': '💼', 'Comisiones': '📈', 'Prima y bonos': '🎁', 'Arriendo Los Árboles': '🏢', 'Ventas catálogo': '📦', 'Ventas Be Cosmetics': '💄', 'Otras ventas': '🛍️', 'Otros ingresos': '➕' };
+const ico = c => ICONOS[c?.nombre] || '•';
+const CAT_FACIL = ['Mercado', 'Transporte y gasolina', 'Domicilios y restaurantes', 'Café y snacks', 'Salud', 'Hogar y mantenimiento', 'Servicios públicos', 'Ropa y calzado', 'Proveedores catálogo'];
+function frecuentes() {
+  const g = {};
+  (S.allMovs || []).filter(x => x.tipo === 'gasto' && x.descripcion && (!S.yo || x.persona_id === S.yo.id)).forEach(x => {
+    const k = x.descripcion.trim().toLowerCase(); (g[k] ||= { n: 0, x }).n++;
+  });
+  return Object.values(g).filter(o => o.n >= 2).sort((a, b) => b.n - a.n).slice(0, 4).map(o => o.x);
+}
+function quickHTML() {
+  const fr = frecuentes();
+  return `<div class="quick big">
+    <button class="btn acc" data-r="gasto">🛍️<span>Gasté</span></button>
+    <button class="btn primary" data-r="ingreso">💰<span>Me entró plata</span></button>
+    <button class="btn" data-r="retiro">🏧<span>Saqué del cajero</span></button>
+    <button class="btn" data-r="transferencia">🔁<span>Pasé plata entre cuentas</span></button>
+  </div>${fr.length ? `<div class="card"><h3>Lo de siempre (un toque)</h3><div class="chips">${fr.map(x => `<button class="btn" data-fr="${x.id}">${ico(byId(S.categorias, x.categoria_id))} ${esc(x.descripcion)} · ${fmt(x.valor)}</button>`).join('')}</div></div>` : ''}`;
+}
+function bindQuick(v) {
+  v.querySelectorAll('[data-r]').forEach(b => b.onclick = () => b.dataset.r === 'transferencia' ? formMov({ tipo: 'transferencia' }) : formRapido({ tipo: b.dataset.r }));
+  v.querySelectorAll('[data-fr]').forEach(b => b.onclick = () => { const x = S.allMovs.find(m => m.id == b.dataset.fr); formRapido({ tipo: 'gasto', valor: x.valor, categoria_id: x.categoria_id, cuenta_id: x.cuenta_id, descripcion: x.descripcion }); });
+}
+function misCuentas(soloDinero) {
+  const base = S.cuentas.filter(c => c.activa !== false && (!soloDinero || (c.tipo !== 'tarjeta' && c.tipo !== 'credito')));
+  const mias = S.yo ? base.filter(c => c.persona_id === S.yo.id) : base;
+  return { mias, otras: base.filter(c => !mias.includes(c)) };
+}
+// Registro en 3 toques
+function formRapido(m) {
+  const d = { fecha: today(), ambito: 'hogar', ...m };
+  const F = $('#dlg-form');
+  const tipo = d.tipo;
+  const cats = tipo === 'ingreso' ? S.categorias.filter(c => c.tipo === 'ingreso') : CAT_FACIL.map(n => S.categorias.find(c => c.nombre === n && c.tipo === 'gasto')).filter(Boolean);
+  const titulo = { gasto: '¿Cuánto gastaste?', ingreso: '¿Cuánta plata entró?', retiro: '¿Cuánto sacaste del cajero?' }[tipo];
+  let verOtras = false;
+  const draw = () => {
+    const { mias, otras } = misCuentas(tipo !== 'gasto');
+    const lista = verOtras ? [...mias, ...otras] : mias;
+    const pregunta = { gasto: '¿Con qué pagaste?', ingreso: '¿A qué cuenta entró?', retiro: '¿De qué cuenta sacaste?' }[tipo];
+    F.innerHTML = `<h3 style="margin-top:0">${titulo}</h3>
+      <input id="fr-v" class="valor-grande" inputmode="numeric" placeholder="$0" value="${d.valor ? fmt(d.valor) : ''}">
+      ${tipo === 'retiro' ? '' : `<label>${tipo === 'ingreso' ? '¿De qué es?' : '¿En qué?'}</label><div class="iconos">${cats.map(c => `<button type="button" class="ic ${c.id == d.categoria_id ? 'on' : ''}" data-c="${c.id}"><span>${ico(c)}</span>${esc(c.nombre.replace('Transporte y gasolina', 'Gasolina y transporte').replace('Domicilios y restaurantes', 'Comida afuera').replace('Hogar y mantenimiento', 'Cosas de la casa').replace('Proveedores catálogo', 'Pago catálogo'))}</button>`).join('')}${tipo === 'gasto' ? '<button type="button" class="ic" id="fr-otra"><span>➕</span>Otra</button>' : ''}</div>`}
+      <label>${pregunta}</label><div class="chips">${lista.map(c => `<button type="button" class="btn ${c.id == d.cuenta_id ? 'on' : ''}" data-cu="${c.id}">${esc(c.nombre)}</button>`).join('')}${!verOtras && otras.length ? '<button type="button" class="btn ghost" id="fr-mas">Otras cuentas…</button>' : ''}</div>
+      <label>Nota (opcional)</label><input id="fr-d" value="${esc(d.descripcion || '')}" placeholder="${tipo === 'gasto' ? 'Ej: D1, tanqueada' : tipo === 'ingreso' ? 'Ej: quincena' : ''}">
+      <div class="row between" style="margin-top:16px"><button type="button" class="btn ghost" id="fr-full">Más opciones</button>
+      <div class="row"><button type="button" class="btn" id="fr-x">Cancelar</button><button type="button" class="btn primary grande" id="fr-ok">Guardar</button></div></div>`;
+    const vIn = $('#fr-v');
+    vIn.oninput = () => { const n = Number(vIn.value.replace(/[^\d]/g, '')); d.valor = n || null; vIn.value = n ? fmt(n) : ''; };
+    F.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { d.categoria_id = +b.dataset.c; F.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b)); });
+    F.querySelectorAll('[data-cu]').forEach(b => b.onclick = () => { d.cuenta_id = +b.dataset.cu; F.querySelectorAll('[data-cu]').forEach(x => x.classList.toggle('on', x === b)); });
+    if ($('#fr-mas')) $('#fr-mas').onclick = () => { d.descripcion = $('#fr-d').value; verOtras = true; draw(); };
+    if ($('#fr-otra')) $('#fr-otra').onclick = () => { d.descripcion = $('#fr-d').value; $('#dlg').close(); formMov(d); };
+    $('#fr-full').onclick = () => { d.descripcion = $('#fr-d').value; $('#dlg').close(); formMov(d); };
+    $('#fr-x').onclick = () => $('#dlg').close();
+    $('#fr-ok').onclick = guardar;
+    if (!d.valor) setTimeout(() => vIn.focus(), 50);
+  };
+  const guardar = async () => {
+    d.descripcion = $('#fr-d').value.trim();
+    if (!d.valor) return toast('Escribe el valor');
+    if (tipo !== 'retiro' && !d.categoria_id) return toast(tipo === 'ingreso' ? 'Toca de qué es la plata' : 'Toca en qué gastaste');
+    if (!d.cuenta_id) return toast('Toca la cuenta');
+    const cuenta = byId(S.cuentas, d.cuenta_id);
+    const row = { tipo, valor: d.valor, fecha: d.fecha, cuenta_id: d.cuenta_id, categoria_id: tipo === 'retiro' ? null : d.categoria_id, persona_id: (tipo === 'ingreso' ? (cuenta?.persona_id || S.yo?.id) : (S.yo?.id || cuenta?.persona_id)) || null, ambito: byId(S.categorias, d.categoria_id)?.nombre?.includes('catálogo') ? 'catalogo' : byId(S.categorias, d.categoria_id)?.nombre?.includes('Be Cosmetics') ? 'empresa' : 'hogar', descripcion: d.descripcion || null };
+    if (tipo === 'retiro') { const ef = S.cuentas.find(c => c.tipo === 'efectivo' && c.persona_id === (cuenta?.persona_id || S.yo?.id)); if (!ef) return toast('No hay cuenta de efectivo'); row.cuenta_destino_id = ef.id; }
+    const [nuevo] = await q(sb.from('movimientos').insert(row).select());
+    $('#dlg').close();
+    if (row.fecha.slice(0, 7) !== S.mes) S.mes = row.fecha.slice(0, 7);
+    await loadMes(); render();
+    toast(tipo === 'ingreso' ? '¡Listo! Ingreso guardado ✓' : '¡Listo! Guardado ✓', async () => { await q(sb.from('movimientos').delete().eq('id', nuevo.id)); toast('Deshecho'); await loadMes(); render(); });
+  };
+  draw(); $('#dlg').showModal();
+}
+// Ventana sencilla para pedir datos (reemplaza las ventanitas del navegador)
+function pedir(titulo, campos) {
+  return new Promise(res => {
+    const F = $('#dlg-form');
+    F.innerHTML = `<h3 style="margin-top:0">${esc(titulo)}</h3>${campos.map((c, i) => `<label>${esc(c.label)}</label>${c.opciones ? `<select id="pd-${i}">${c.opciones.map(o => `<option value="${esc(o[0])}" ${o[0] == c.valor ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : `<input id="pd-${i}" ${c.num ? 'inputmode="numeric"' : ''} value="${esc(c.valor ?? '')}">`}`).join('')}
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" id="pd-x">Cancelar</button><button type="button" class="btn primary" id="pd-ok">Aceptar</button></div>`;
+    $('#pd-x').onclick = () => { $('#dlg').close(); res(null); };
+    $('#pd-ok').onclick = () => { const vals = campos.map((c, i) => $('#pd-' + i).value); $('#dlg').close(); res(vals); };
+    $('#dlg').showModal();
+  });
+}
 
 // ---------- Saldos por cuenta ----------
 function saldoCuenta(c) {
@@ -165,7 +256,12 @@ function vInicio(v) {
   if (hormiga.length) lect.push(`${hormiga.length} gastos hormiga suman ${fmt(hormiga.reduce((s, x) => s + +x.valor, 0))}.`);
   if (base != null && base - pendTotal < 0) lect.push('<b class="neg">Ojo: con lo que falta por pagar, el mes queda en rojo.</b>');
 
-  v.innerHTML = QUICK + `
+  const heroTxt = base != null
+    ? `Tienen <b>${fmt(base)}</b> disponibles. Faltan por pagar <b>${fmt(pendTotal)}</b> este mes.` + (base - pendTotal >= 0 ? ` Les quedarían <b class="pos">${fmt(base - pendTotal)}</b>.` : ` <b class="neg">Faltan ${fmt(pendTotal - base)}.</b>`)
+    : `Este mes van <b>${fmt(t.gasto)}</b> en gastos y <b>${fmt(t.ingreso)}</b> en ingresos.`;
+  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div>` + quickHTML() + `
+  <button class="btn ver-mas" id="tdet">${S.detalle ? 'Ocultar detalle ▲' : 'Ver detalle del mes ▼'}</button>
+  <div id="det" class="${S.detalle ? '' : 'hidden'}">
   <div class="grid" style="margin-bottom:12px">
     <div class="kpi"><div class="l">Ingresos</div><div class="v ing">${fmt(t.ingreso)}</div>${cmp(t.ingreso, tp.ingreso)}</div>
     <div class="kpi"><div class="l">Gastos</div><div class="v gas">${fmt(t.gasto)}</div>${cmp(t.gasto, tp.gasto, true)}</div>
@@ -189,7 +285,8 @@ function vInicio(v) {
     const g = gCat[c.id] || 0, tope = +c.tope || 0, p = tope ? Math.min(100, g / tope * 100) : 0;
     return `<div style="margin:8px 0"><div class="row between"><span>${esc(c.nombre)}</span><span>${fmt(g)}${tope ? ' <span class="muted small">/ ' + fmt(tope) + '</span>' : ''}</span></div>${tope ? `<div class="bar ${g > tope ? 'over' : ''}"><div style="width:${p}%"></div></div>` : ''}</div>`;
   }).join('') : '<p class="muted">Sin gastos todavía.</p>'}</div>
-  <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Actualiza los saldos en la pestaña Deudas.</p></div>`;
+  <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Actualiza los saldos en la pestaña Deudas.</p></div></div>`;
+  $('#tdet').onclick = () => { S.detalle = !S.detalle; localStorage.setItem('h-det', S.detalle ? '1' : ''); vInicio(v); };
   bindQuick(v);
   v.querySelectorAll('[data-pagar]').forEach(b => b.onclick = () => {
     const o = byId(S.obligaciones, b.dataset.pagar);
@@ -202,7 +299,7 @@ function vMovs(v) {
   const f = S.filtro;
   const lista = S.movs.filter(x => (!f.persona || x.persona_id == f.persona) && (!f.cuenta || x.cuenta_id == f.cuenta || x.cuenta_destino_id == f.cuenta) && (!f.tipo || x.tipo === f.tipo) && (!f.q || (x.descripcion || '').toLowerCase().includes(f.q.toLowerCase())));
   const tot = totales(lista);
-  v.innerHTML = QUICK + `
+  v.innerHTML = quickHTML() + `
   <div class="card"><div class="grid">
     <select id="f-persona"><option value="">Todas las personas</option>${S.personas.map(p => `<option value="${p.id}" ${f.persona == p.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select>
     <select id="f-cuenta"><option value="">Todas las cuentas</option>${S.cuentas.map(c => `<option value="${c.id}" ${f.cuenta == c.id ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>
@@ -312,7 +409,7 @@ function vMercado(v) {
   <div id="mv"></div>`;
   $('#ml').onchange = e => { S.listaId = e.target.value; localStorage.setItem('h-lista', S.listaId); vMercado(v); };
   $('#nl').onclick = nuevaLista;
-  $('#pres').onclick = async () => { const val = prompt('Tope de esta lista (0 para quitar)', pres || ''); if (val == null) return; L.presupuesto = Number(val.replace(/[^\d]/g, '')) || 0; await q(sb.from('listas').update({ presupuesto: L.presupuesto }).eq('id', L.id)); vMercado(v); };
+  $('#pres').onclick = async () => { const r = await pedir('Tope de esta lista', [{ label: 'Valor máximo (0 para quitar)', valor: pres || '', num: true }]); if (!r) return; L.presupuesto = Number(r[0].replace(/[^\d]/g, '')) || 0; await q(sb.from('listas').update({ presupuesto: L.presupuesto }).eq('id', L.id)); vMercado(v); };
   v.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { S.mTab = b.dataset.mt; vMercado(v); });
   const mv = $('#mv');
 
@@ -340,7 +437,15 @@ function vMercado(v) {
     its.forEach(x => { const pr = byId(S.productos, x.producto_id); if (pr) (grupos[pr.categoria || 'Otros'] ||= []).push([x, pr]); });
     const orden = [...CAT_MERCADO, ...Object.keys(grupos).filter(k => !CAT_MERCADO.includes(k))].filter(k => grupos[k]);
     let ahorroPosible = 0;
-    mv.innerHTML = orden.map(cat => `<div class="card"><div class="row between"><h3>${esc(cat)}</h3><span class="muted small">${fmt(grupos[cat].reduce((s, [x]) => s + x.cantidad * x.precio, 0))}</span></div><div class="list">${grupos[cat].map(([x, pr]) => {
+    if (S.tienda) {
+      const pend = its.filter(x => !x.comprado).length;
+      mv.innerHTML = `<div class="card"><div class="row between"><b>🛒 Modo tienda · faltan ${pend}</b><button class="btn sm" id="mt-off">Salir</button></div></div>` + orden.map(cat => `<div class="card tienda"><h3>${esc(cat)}</h3>${grupos[cat].map(([x, pr]) => `<label class="it-t ${x.comprado ? 'done' : ''}"><input type="checkbox" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}><span class="t">${esc(pr.nombre)}</span><span class="q">×${+x.cantidad}</span></label>`).join('')}</div>`).join('') + (L.cerrada ? '' : '<div class="card"><button class="btn acc grande" id="cc" style="width:100%">Terminé: registrar la compra</button></div>');
+      $('#mt-off').onclick = () => { S.tienda = false; vMercado(v); };
+      mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
+      if ($('#cc')) $('#cc').onclick = () => cerrarCompra(L, carro || total);
+      return;
+    }
+    mv.innerHTML = `<button class="btn grande" id="mt-on" style="width:100%;margin-bottom:10px">🛒 Estoy en la tienda (lista grande para marcar)</button>` + orden.map(cat => `<div class="card"><div class="row between"><h3>${esc(cat)}</h3><span class="muted small">${fmt(grupos[cat].reduce((s, [x]) => s + x.cantidad * x.precio, 0))}</span></div><div class="list">${grupos[cat].map(([x, pr]) => {
       const c = comp[pr.id], h = historial(pr.id, L.id);
       let extra = '';
       if (c && c.min.id !== pr.id) { ahorroPosible += c.ahorro * x.cantidad; extra += ` <button class="btn sm" data-sw="${pr.id}" data-to="${c.min.id}">Cambiar a ${esc(c.min.tienda)} (−${fmt(c.ahorro)})</button>`; }
@@ -354,6 +459,7 @@ function vMercado(v) {
       <div class="row wrap"><button class="btn" id="qc">Quitar lo comprado</button><button class="btn danger" id="vc">Vaciar lista</button>
       ${L.cerrada ? '' : '<button class="btn acc" id="cc">Cerrar compra y registrar gasto</button>'}</div></div>`;
     mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
+    if ($('#mt-on')) $('#mt-on').onclick = () => { S.tienda = true; vMercado(v); };
     mv.querySelectorAll('[data-sw]').forEach(b => b.onclick = async () => {
       const x = map[b.dataset.sw], to = byId(S.productos, b.dataset.to);
       await q(sb.from('lista_items').delete().eq('lista_id', L.id).eq('producto_id', x.producto_id));
@@ -385,8 +491,9 @@ function vMercado(v) {
   });
 }
 async function nuevaLista() {
-  const nombre = prompt('Nombre de la lista', 'Mercado'); if (nombre == null) return;
-  const copiar = lista() && itemsDe(S.listaId).length && confirm('¿Copiar los productos de la lista actual?');
+  const tiene = lista() && itemsDe(S.listaId).length;
+  const r = await pedir('Nueva lista de mercado', [{ label: 'Nombre', valor: 'Mercado' }, ...(tiene ? [{ label: '¿Arrancar con los productos de la lista actual?', opciones: [['si', 'Sí, copiarlos'], ['no', 'No, lista vacía']], valor: 'si' }] : [])]);
+  if (!r) return; const nombre = r[0] || 'Mercado'; const copiar = tiene && r[1] === 'si';
   const id = 'l-' + Date.now().toString(36);
   const row = { id, nombre, fecha: today(), presupuesto: lista()?.presupuesto || 0 };
   await q(sb.from('listas').insert(row));
@@ -485,11 +592,9 @@ function vMas(v) {
   $('#no').onclick = () => formOblig();
   v.querySelectorAll('[data-cu]').forEach(el => el.onclick = () => formSaldo(byId(S.cuentas, el.dataset.cu)));
   $('#nc').onclick = async () => {
-    const n = prompt('Nombre de la cuenta (ej: Daviplata Ángela)'); if (!n) return;
-    const tipo = prompt('Tipo: ahorros, tarjeta, efectivo, billetera o credito', 'ahorros'); if (!tipo) return;
-    const per = prompt('¿De quién es? Escribe ' + S.personas.map(p => p.nombre).join(' o ')) || '';
-    const pid = S.personas.find(p => p.nombre.toLowerCase().startsWith(per.trim().toLowerCase().slice(0, 3)))?.id || null;
-    await q(sb.from('cuentas').insert({ nombre: n, tipo: tipo.trim().toLowerCase(), persona_id: pid })); await loadBase(); render();
+    const r = await pedir('Nueva cuenta', [{ label: 'Nombre (ej: Daviplata Ángela)' }, { label: 'Tipo', opciones: [['ahorros', 'Cuenta de banco'], ['billetera', 'Nequi / Daviplata'], ['efectivo', 'Efectivo'], ['tarjeta', 'Tarjeta de crédito']], valor: 'ahorros' }, { label: '¿De quién es?', opciones: S.personas.map(p => [p.id, p.nombre]), valor: S.yo?.id }]);
+    if (!r || !r[0].trim()) return;
+    await q(sb.from('cuentas').insert({ nombre: r[0].trim(), tipo: r[1], persona_id: +r[2] })); await loadBase(); render();
   };
   $('#csv').onclick = () => {
     const rows = [['fecha', 'tipo', 'valor', 'cuenta', 'destino', 'persona', 'categoria', 'ambito', 'descripcion']].concat(S.movs.map(x => [x.fecha, x.tipo, x.valor, nom(S.cuentas, x.cuenta_id), nom(S.cuentas, x.cuenta_destino_id), nom(S.personas, x.persona_id), nom(S.categorias, x.categoria_id), x.ambito, x.descripcion || '']));
