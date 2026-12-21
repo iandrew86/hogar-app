@@ -19,7 +19,7 @@ const S = {
   personas: [], cuentas: [], categorias: [], deudas: [], obligaciones: [],
   movs: [], movsPrev: [],
   tiendas: [], productos: [], listas: [], items: [],
-  listaId: localStorage.getItem('h-lista'), mTab: 'elegir', fCat: '', fTienda: '', fBus: '',
+  listaId: localStorage.getItem('h-lista'), mTab: 'lista', fCat: '', fTienda: '', fBus: '',
   filtro: { persona: '', cuenta: '', tipo: '', q: '' },
 };
 
@@ -391,7 +391,7 @@ function historial(pid, lidActual) {
 }
 function vMercado(v) {
   const L = lista();
-  if (!L) { v.innerHTML = `<div class="card"><p>No hay listas.</p><button class="btn primary" id="nl">Nueva lista</button></div>`; $('#nl').onclick = nuevaLista; return; }
+  if (!L) { v.innerHTML = `<div class="card"><p>No hay listas.</p><button class="btn primary" id="nl">Nueva lista</button> <button class="btn" id="fac">📷 Subir factura</button></div>`; $('#nl').onclick = nuevaLista; $('#fac').onclick = () => subirFactura(null); return; }
   const its = itemsDe(L.id), map = Object.fromEntries(its.map(x => [x.producto_id, x]));
   const total = its.reduce((s, x) => s + x.cantidad * x.precio, 0);
   const carro = its.filter(x => x.comprado).reduce((s, x) => s + x.cantidad * x.precio, 0);
@@ -405,8 +405,13 @@ function vMercado(v) {
     ${pres ? `<div class="bar ${p > 1 ? 'over' : ''}"><div style="width:${Math.min(100, p * 100)}%;${p >= .9 && p <= 1 ? 'background:#e9b44c' : ''}"></div></div>` : ''}
     <p class="small muted" style="margin:6px 0 0">Saldo del mes en finanzas: <b class="${t.saldo < 0 ? 'neg' : ''}">${fmt(t.saldo)}</b>${L.cerrada ? ' · <span class="chip cheap">Compra cerrada y registrada</span>' : ''}</p>
   </div>
-  <div class="tabs2">${[['elegir', 'Elegir'], ['lista', `Mi lista (${its.length})`], ['precios', 'Precios']].map(([k, n]) => `<button class="btn ${S.mTab === k ? 'on' : ''}" data-mt="${k}">${n}</button>`).join('')}</div>
-  <div id="mv"></div>`;
+  <div class="tabs2">${[['elegir', '1. Elegir'], ['lista', `2. Mi lista (${its.length})`], ['tienda', '3. 🛒 En la tienda'], ['precios', 'Precios']].map(([k, n]) => `<button class="btn ${S.mTab === k ? 'on' : ''}" data-mt="${k}">${n}</button>`).join('')}</div>
+  ${L.cerrada ? `<div class="card"><p style="margin:0 0 8px"><b>✓ Esta compra ya quedó registrada${L.tienda ? ' (' + esc(L.tienda) + ')' : ''}.</b></p><button class="btn primary grande" id="nl2" style="width:100%">Empezar una lista nueva</button></div>` : ''}
+  <div id="mv"></div>
+  <button class="btn grande" id="fac" style="width:100%;margin-top:10px">📷 Subir foto de la factura</button>
+  <p class="small muted" style="text-align:center;margin:4px 0 0">La app lee productos, cantidades y precios, y registra el gasto.</p>`;
+  if ($('#nl2')) $('#nl2').onclick = nuevaLista;
+  $('#fac').onclick = () => subirFactura(L);
   $('#ml').onchange = e => { S.listaId = e.target.value; localStorage.setItem('h-lista', S.listaId); vMercado(v); };
   $('#nl').onclick = nuevaLista;
   $('#pres').onclick = async () => { const r = await pedir('Tope de esta lista', [{ label: 'Valor máximo (0 para quitar)', valor: pres || '', num: true }]); if (!r) return; L.presupuesto = Number(r[0].replace(/[^\d]/g, '')) || 0; await q(sb.from('listas').update({ presupuesto: L.presupuesto }).eq('id', L.id)); vMercado(v); };
@@ -432,20 +437,21 @@ function vMercado(v) {
     mv.querySelectorAll('[data-ep]').forEach(el => el.onclick = () => formProducto(byId(S.productos, el.dataset.ep)));
   }
 
-  if (S.mTab === 'lista') {
+  if (S.mTab === 'lista' || S.mTab === 'tienda') {
     const grupos = {};
     its.forEach(x => { const pr = byId(S.productos, x.producto_id); if (pr) (grupos[pr.categoria || 'Otros'] ||= []).push([x, pr]); });
     const orden = [...CAT_MERCADO, ...Object.keys(grupos).filter(k => !CAT_MERCADO.includes(k))].filter(k => grupos[k]);
     let ahorroPosible = 0;
-    if (S.tienda) {
+    if (S.mTab === 'tienda') {
       const pend = its.filter(x => !x.comprado).length;
-      mv.innerHTML = `<div class="card"><div class="row between"><b>🛒 Modo tienda · faltan ${pend}</b><button class="btn sm" id="mt-off">Salir</button></div></div>` + orden.map(cat => `<div class="card tienda"><h3>${esc(cat)}</h3>${grupos[cat].map(([x, pr]) => `<label class="it-t ${x.comprado ? 'done' : ''}"><input type="checkbox" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}><span class="t">${esc(pr.nombre)}</span><span class="q">×${+x.cantidad}</span></label>`).join('')}</div>`).join('') + (L.cerrada ? '' : '<div class="card"><button class="btn acc grande" id="cc" style="width:100%">Terminé: registrar la compra</button></div>');
-      $('#mt-off').onclick = () => { S.tienda = false; vMercado(v); };
+      mv.innerHTML = `<div class="card"><label style="margin-top:0">¿Dónde están mercando?</label><input id="lt" list="dl-lt" placeholder="Ej: D1, Éxito, plaza" value="${esc(L.tienda || '')}"><datalist id="dl-lt">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
+        <p class="small muted" style="margin:8px 0 0">${its.length ? `Marca cada producto al echarlo al carro. Faltan <b>${pend}</b>.` : 'Tu lista está vacía. Puedes armarla en "1. Elegir" o, al pagar, subir la foto de la factura.'}</p></div>` + orden.map(cat => `<div class="card tienda"><h3>${esc(cat)}</h3>${grupos[cat].map(([x, pr]) => `<label class="it-t ${x.comprado ? 'done' : ''}"><input type="checkbox" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}><span class="t">${esc(pr.nombre)}</span><span class="q">×${+x.cantidad}</span></label>`).join('')}</div>`).join('') + (L.cerrada ? '' : '<div class="card"><button class="btn acc grande" id="cc" style="width:100%">Terminé: registrar la compra</button></div>');
+      $('#lt').onchange = async e => { L.tienda = e.target.value.trim(); await q(sb.from('listas').update({ tienda: L.tienda }).eq('id', L.id)); };
       mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
       if ($('#cc')) $('#cc').onclick = () => cerrarCompra(L, carro || total);
       return;
     }
-    mv.innerHTML = `<button class="btn grande" id="mt-on" style="width:100%;margin-bottom:10px">🛒 Estoy en la tienda (lista grande para marcar)</button>` + orden.map(cat => `<div class="card"><div class="row between"><h3>${esc(cat)}</h3><span class="muted small">${fmt(grupos[cat].reduce((s, [x]) => s + x.cantidad * x.precio, 0))}</span></div><div class="list">${grupos[cat].map(([x, pr]) => {
+    mv.innerHTML = orden.map(cat => `<div class="card"><div class="row between"><h3>${esc(cat)}</h3><span class="muted small">${fmt(grupos[cat].reduce((s, [x]) => s + x.cantidad * x.precio, 0))}</span></div><div class="list">${grupos[cat].map(([x, pr]) => {
       const c = comp[pr.id], h = historial(pr.id, L.id);
       let extra = '';
       if (c && c.min.id !== pr.id) { ahorroPosible += c.ahorro * x.cantidad; extra += ` <button class="btn sm" data-sw="${pr.id}" data-to="${c.min.id}">Cambiar a ${esc(c.min.tienda)} (−${fmt(c.ahorro)})</button>`; }
@@ -459,7 +465,6 @@ function vMercado(v) {
       <div class="row wrap"><button class="btn" id="qc">Quitar lo comprado</button><button class="btn danger" id="vc">Vaciar lista</button>
       ${L.cerrada ? '' : '<button class="btn acc" id="cc">Cerrar compra y registrar gasto</button>'}</div></div>`;
     mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
-    if ($('#mt-on')) $('#mt-on').onclick = () => { S.tienda = true; vMercado(v); };
     mv.querySelectorAll('[data-sw]').forEach(b => b.onclick = async () => {
       const x = map[b.dataset.sw], to = byId(S.productos, b.dataset.to);
       await q(sb.from('lista_items').delete().eq('lista_id', L.id).eq('producto_id', x.producto_id));
@@ -506,18 +511,96 @@ function cerrarCompra(L, total) {
   F.innerHTML = `<h3 style="margin-top:0">Cerrar compra</h3><p class="small muted">Se registra como gasto en la categoría Mercado y la lista queda cerrada.</p>
     <label>Total pagado</label><input id="cc-v" inputmode="numeric" value="${Math.round(total)}">
     <div class="row"><div style="flex:1"><label>Fecha</label><input id="cc-f" type="date" value="${today()}"></div><div style="flex:1"><label>Pagado con</label><select id="cc-c">${opts(S.cuentas, null, 'Elegir cuenta')}</select></div></div>
-    <label>Tienda / nota</label><input id="cc-d" value="${esc(L.nombre || 'Mercado')}">
+    <label>¿Dónde compraron?</label><input id="cc-d" list="dl-cc" placeholder="Ej: D1, Éxito, plaza" value="${esc(L.tienda || '')}"><datalist id="dl-cc">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" id="cc-x">Cancelar</button><button type="button" class="btn acc" id="cc-ok">Registrar</button></div>`;
   $('#cc-x').onclick = () => $('#dlg').close();
   $('#cc-ok').onclick = async () => {
     const valor = Number($('#cc-v').value.replace(/[^\d]/g, '')), cuenta = +$('#cc-c').value;
-    if (!valor || !cuenta) return toast('Falta el total o la cuenta');
-    const [mov] = await q(sb.from('movimientos').insert({ tipo: 'gasto', valor, fecha: $('#cc-f').value, cuenta_id: cuenta, persona_id: byId(S.cuentas, cuenta)?.persona_id, categoria_id: cat?.id, descripcion: 'Mercado: ' + $('#cc-d').value, lista_id: L.id }).select());
-    await q(sb.from('listas').update({ cerrada: true, movimiento_id: mov.id }).eq('id', L.id));
+    const donde = $('#cc-d').value.trim();
+    if (!valor || !cuenta || !donde) return toast('Falta el total, la cuenta o dónde compraron');
+    const [mov] = await q(sb.from('movimientos').insert({ tipo: 'gasto', valor, fecha: $('#cc-f').value, cuenta_id: cuenta, persona_id: byId(S.cuentas, cuenta)?.persona_id, categoria_id: cat?.id, descripcion: 'Mercado: ' + donde, lista_id: L.id }).select());
+    await q(sb.from('listas').update({ cerrada: true, movimiento_id: mov.id, tienda: donde }).eq('id', L.id));
+    await asegurarTienda(donde);
     for (const x of itemsDe(L.id)) { const pr = byId(S.productos, x.producto_id); if (pr && +pr.precio !== +x.precio && x.comprado) await sb.from('productos').update({ precio: x.precio }).eq('id', pr.id); }
     $('#dlg').close(); toast('Compra registrada en finanzas'); await loadBase(); await loadMes(); render();
   };
   $('#dlg').showModal();
+}
+const slugT = n => n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-');
+async function asegurarTienda(n) {
+  if (!n || S.tiendas.some(t => t.nombre.toLowerCase() === n.toLowerCase())) return;
+  const t = { id: slugT(n), nombre: n }; S.tiendas.push(t); await sb.from('tiendas').upsert(t);
+}
+function achicar(f) {
+  return new Promise((ok, ko) => {
+    const img = new Image();
+    img.onload = () => { const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', .85).split(',')[1]); };
+    img.onerror = () => ko(new Error('la imagen no se pudo abrir')); img.src = URL.createObjectURL(f);
+  });
+}
+function subirFactura(L) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    toast('Leyendo la factura… puede tardar unos 20 segundos');
+    try {
+      const imagen = await achicar(f);
+      const { data, error } = await sb.functions.invoke('leer-factura', { body: { imagen, tipo: 'image/jpeg', tiendas: S.tiendas.map(t => t.nombre), productos: [...new Set(S.productos.map(p => p.nombre))] } });
+      let msg = data?.error; if (error && !msg) { try { msg = (await error.context.json()).error; } catch { msg = error.message; } }
+      if (msg) return toast('No pude leer la factura: ' + msg);
+      if (!data.items?.length) return toast('No encontré productos en la foto. Intenta con una foto más cerca y con buena luz.');
+      revisarFactura(L, data);
+    } catch (e) { toast('No pude leer la factura: ' + e.message); }
+  };
+  inp.click();
+}
+function revisarFactura(L, d) {
+  const F = $('#dlg-form'), cat = S.categorias.find(c => c.nombre === 'Mercado' && c.tipo === 'gasto');
+  let its = d.items.map(x => ({ ...x }));
+  const fila = (x, i) => `<div class="fac-it" data-i="${i}"><input class="fn" value="${esc(x.nombre)}"><div class="row"><input class="fq" inputmode="decimal" value="${+x.cantidad}" title="Cantidad"><span class="small muted">×</span><input class="fp" inputmode="numeric" value="${Math.round(x.precio_unitario)}" title="Precio unitario"><button type="button" class="btn sm" data-del="${i}">✕</button></div></div>`;
+  const pintar = () => {
+    F.innerHTML = `<h3 style="margin-top:0">Revisa la factura</h3>
+      <label${d.tienda ? '' : ' style="color:#c0392b"'}>${d.tienda ? '¿Dónde compraron?' : 'No se ve la tienda en la foto: ¿dónde compraron?'}</label>
+      <input id="rf-t" list="dl-rf" placeholder="Ej: D1, Éxito, plaza" value="${esc(d.tienda || L?.tienda || '')}"><datalist id="dl-rf">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
+      <div class="row"><div style="flex:1"><label>Fecha</label><input id="rf-f" type="date" value="${d.fecha || today()}"></div><div style="flex:1"><label>Pagado con</label><select id="rf-c">${opts(S.cuentas, null, 'Elegir cuenta')}</select></div></div>
+      <label>Productos (${its.length}) · corrige lo que esté mal</label><div class="small muted">Nombre · cantidad × precio unitario</div>
+      <div id="rf-its">${its.map(fila).join('')}</div>
+      <label>Total pagado</label><input id="rf-v" inputmode="numeric" value="${Math.round(d.total || its.reduce((s, x) => s + x.cantidad * x.precio_unitario, 0))}">
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" id="rf-x">Cancelar</button><button type="button" class="btn acc" id="rf-ok">Guardar compra</button></div>`;
+    $('#rf-x').onclick = () => $('#dlg').close();
+    F.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { leer(); its.splice(+b.dataset.del, 1); const t = $('#rf-t').value, c = $('#rf-c').value, fe = $('#rf-f').value; pintar(); $('#rf-t').value = t; $('#rf-c').value = c; $('#rf-f').value = fe; });
+    $('#rf-ok').onclick = guardar;
+  };
+  const leer = () => F.querySelectorAll('.fac-it').forEach(r => { const x = its[+r.dataset.i]; x.nombre = r.querySelector('.fn').value.trim(); x.cantidad = Number(r.querySelector('.fq').value.replace(',', '.')) || 1; x.precio_unitario = Number(r.querySelector('.fp').value.replace(/[^\d]/g, '')) || 0; });
+  const guardar = async () => {
+    leer();
+    const tienda = $('#rf-t').value.trim(), cuenta = +$('#rf-c').value, valor = Number($('#rf-v').value.replace(/[^\d]/g, '')), fecha = $('#rf-f').value;
+    if (!tienda) return toast('Escribe dónde compraron');
+    if (!cuenta || !valor) return toast('Falta el total o la cuenta');
+    $('#rf-ok').disabled = true;
+    try {
+      await asegurarTienda(tienda);
+      let lista = L && !L.cerrada ? L : null;
+      if (!lista) { lista = { id: 'l-' + Date.now().toString(36), nombre: 'Mercado ' + tienda, fecha, presupuesto: 0, tienda }; await q(sb.from('listas').insert(lista)); }
+      const tl = tienda.toLowerCase(), now = new Date().toISOString();
+      for (const [i, x] of its.filter(x => x.nombre).entries()) {
+        const n = x.nombre.toLowerCase();
+        let pr = S.productos.find(p => p.nombre.toLowerCase() === n && (p.tienda || '').toLowerCase() === tl);
+        if (pr) await q(sb.from('productos').update({ precio: x.precio_unitario, actualizado: now }).eq('id', pr.id));
+        else {
+          const otro = S.productos.find(p => p.nombre.toLowerCase() === n);
+          pr = { id: 'p' + Date.now().toString(36) + i, nombre: x.nombre, precio: x.precio_unitario, unidad: x.unidad || '', categoria: otro?.categoria || x.categoria || 'Despensa', tienda, grupo: otro ? (otro.grupo || otro.nombre) : '', actualizado: now };
+          await q(sb.from('productos').insert(pr)); S.productos.push(pr);
+        }
+        await q(sb.from('lista_items').upsert({ lista_id: lista.id, producto_id: pr.id, cantidad: x.cantidad, comprado: true, precio: x.precio_unitario }));
+      }
+      const [mov] = await q(sb.from('movimientos').insert({ tipo: 'gasto', valor, fecha, cuenta_id: cuenta, persona_id: byId(S.cuentas, cuenta)?.persona_id, categoria_id: cat?.id, descripcion: 'Mercado: ' + tienda, lista_id: lista.id }).select());
+      await q(sb.from('listas').update({ cerrada: true, movimiento_id: mov.id, tienda }).eq('id', lista.id));
+      S.listaId = lista.id; localStorage.setItem('h-lista', lista.id);
+      $('#dlg').close(); toast('Compra guardada: precios actualizados y gasto registrado'); await loadBase(); await loadMes(); render();
+    } catch (e) { $('#rf-ok').disabled = false; }
+  };
+  pintar(); $('#dlg').showModal();
 }
 function formProducto(p = {}) {
   const edit = !!p.id, F = $('#dlg-form');

@@ -102,3 +102,9 @@ main{padding-bottom:150px}
 .tienda .it-t input{width:28px;height:28px;flex:none}
 .tienda .it-t .t{flex:1}.tienda .it-t .q{color:var(--muted)}
 .tienda .done .t{text-decoration:line-through;color:var(--muted)}
+.fac-it{border-bottom:1px solid #eee;padding:6px 0}
+.fac-it .fn{width:100%;margin-bottom:4px}
+.fac-it .row{align-items:center;gap:6px}
+.fac-it .fq{width:64px}.fac-it .fp{flex:1}
+.tabs2{flex-wrap:wrap}
+.tabs2 button{min-width:45%}
