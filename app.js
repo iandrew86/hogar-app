@@ -511,12 +511,16 @@ function historial(pid, lidActual) {
 // ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada 3 días) ----------
 const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú' };
 const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
-function mejorWeb(pid) {
-  const ws = (S.web || []).filter(w => w.producto_id === pid && +w.precio);
+// Mejor opción en internet. Si se conoce el tamaño, compara por precio por gramo/ml/unidad (evita comparar 500 g con 1 kg).
+function mejorWeb(p) {
+  const ws = (S.web || []).filter(w => w.producto_id === p.id && +w.precio);
   if (!ws.length) return null;
-  const pu = ws.every(porUnidad) && new Set(ws.map(w => w.unidad_base)).size === 1;
-  const s = [...ws].sort((a, b) => pu ? porUnidad(a) - porUnidad(b) : a.precio - b.precio);
-  return { mejor: s[0], todas: s, pu };
+  const ref = ws.find(w => TIENDAS_WEB[w.tienda] === p.tienda && porUnidad(w));
+  const ub = ref?.unidad_base || ws.find(porUnidad)?.unidad_base;
+  const comp = ws.filter(w => porUnidad(w) && w.unidad_base === ub);
+  const pu = comp.length >= 2 || (ref && comp.length);
+  const s = pu ? [...comp].sort((a, b) => porUnidad(a) - porUnidad(b)) : [...ws].sort((a, b) => a.precio - b.precio);
+  return { mejor: s[0], todas: s, pu, ref };
 }
 function consumo() {
   const r = {};
@@ -526,10 +530,14 @@ function consumo() {
 function ahorroRecs() {
   const c = consumo();
   return S.productos.map(p => {
-    const m = mejorWeb(p.id); if (!m) return null;
+    const m = mejorWeb(p); if (!m) return null;
     const k = c[p.id] || { veces: 0, cant: 0 }, ref = +p.precio, b = m.mejor;
-    // Ahorro solo si la presentación es comparable (evita comparar 500 g con 5 kg)
-    const ahorro = ref && b.precio < ref && b.precio > ref * 0.5 && TIENDAS_WEB[b.tienda] !== p.tienda ? ref - b.precio : 0;
+    let ahorro = 0;
+    if (TIENDAS_WEB[b.tienda] !== p.tienda && ref) {
+      if (m.pu && m.ref) ahorro = Math.round((ref / +m.ref.cantidad - porUnidad(b)) * +m.ref.cantidad);   // por tamaño
+      else if (b.precio < ref && b.precio > ref * 0.5) ahorro = ref - b.precio;                          // misma presentación aprox.
+    }
+    ahorro = Math.max(0, ahorro);
     return { p, m, veces: k.veces, cant: k.cant, ahorro };
   }).filter(Boolean).sort((a, b) => b.veces - a.veces || b.ahorro - a.ahorro);
 }
@@ -548,7 +556,7 @@ function dondeBaratoHTML() {
   const base = (compran ? recs.filter(r => r.veces) : recs).filter(r => r.ahorro > 0);
   const ruta = {}; base.forEach(r => (ruta[r.m.mejor.tienda] ||= []).push(r));
   const tiendas = Object.entries(ruta).map(([t, rs]) => [t, rs, rs.reduce((s, r) => s + r.ahorro * Math.max(1, r.veces ? r.cant / r.veces : 1), 0)]).sort((a, b) => b[2] - a[2]);
-  const linea = r => `<div class="row between small" style="margin:4px 0"><span><b>${esc(r.p.nombre)}</b><br><span class="muted">${esc(r.m.mejor.nombre_web || '')}</span></span><span style="text-align:right"><b class="pos">${fmt(r.m.mejor.precio)}</b><br><span class="muted">antes ${fmt(r.p.precio)}${r.p.tienda ? ' en ' + esc(r.p.tienda) : ''}</span></span></div>`;
+  const linea = r => `<div class="row between small" style="margin:4px 0"><span><b>${esc(r.p.nombre)}</b><br><span class="muted">${esc(r.m.mejor.nombre_web || '')}</span></span><span style="text-align:right"><b class="pos">${fmt(r.m.mejor.precio)}</b><br><span class="muted">ahorran ${fmt(r.ahorro)}${r.p.tienda ? ' vs ' + esc(r.p.tienda) : ''}</span></span></div>`;
   const top = recs.filter(r => r.veces).slice(0, 10);
   const c = cambiosWeb(7), ult = (S.web || []).reduce((m, w) => w.actualizado > m ? w.actualizado : m, '');
   const cambio = w => { const p = byId(S.productos, w.producto_id); return `<div class="row between small"><span>${esc(p?.nombre || '')} · ${TIENDAS_WEB[w.tienda] || w.tienda}</span><span><s class="muted">${fmt(w.precio_ant)}</s> <b class="${+w.precio < +w.precio_ant ? 'pos' : 'neg'}">${fmt(w.precio)}</b></span></div>`; };

@@ -110,15 +110,15 @@ async function emparejar(adm: any, apiKey: string, limite: number) {
   const client = new Anthropic({ apiKey });
   const filas: any[] = [];
   let debug = "";
-  for (let i = 0; i < pend.length; i += 6) {
-    const lote = pend.slice(i, i + 6);
+  for (let i = 0; i < pend.length; i += 4) {
+    const lote = pend.slice(i, i + 4);
     const desc = lote.map((p: any) => ({
       id: p.id, producto: p.nombre, categoria: p.categoria, precio_que_pagan: +p.precio || null, unidad: p.unidad || "", donde_lo_compran: p.tienda || "",
       candidatos: Object.fromEntries(Object.entries(cands[p.id] || {}).map(([k, arr]) => [k, arr.map((c, j) => `${j}: ${c.nombre} — $${c.precio}`)])),
     }));
     const r = await client.messages.create({
       model: "claude-haiku-5-5",
-      max_tokens: 4000,
+      max_tokens: 16000,
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta), pon indice -1. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados.\n${JSON.stringify(desc)}` }],
     } as any);
