@@ -240,7 +240,7 @@ function vInicio(v) {
   const efectivoIds = S.cuentas.filter(c => c.tipo === 'efectivo').map(c => c.id);
   const retiros = S.movs.filter(x => x.tipo === 'retiro').reduce((s, x) => s + +x.valor, 0);
   const gEfec = S.movs.filter(x => x.tipo === 'gasto' && efectivoIds.includes(x.cuenta_id)).reduce((s, x) => s + +x.valor, 0);
-  const pagadas = new Set(S.movs.filter(x => x.obligacion_id).map(x => x.obligacion_id));
+  const pagadas = new Set([...S.movs.filter(x => x.obligacion_id).map(x => x.obligacion_id), ...S.obligaciones.filter(o => o.pagada_hasta && o.pagada_hasta >= mesRango(S.mes)[0]).map(o => o.id)]);
   const obl = S.obligaciones.filter(o => o.activa);
   const oblPend = obl.filter(o => !pagadas.has(o.id));
   const pendTotal = oblPend.reduce((s, o) => s + +o.valor, 0);
