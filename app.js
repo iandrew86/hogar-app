@@ -100,10 +100,12 @@ function calcDiezmo() {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; localStorage.setItem('h-tab', S.tab); render(); scrollTo(0, 0); });
 $('#m-prev').onclick = async () => { S.mes = mesMover(S.mes, -1); await loadMes(); render(); };
 $('#m-next').onclick = async () => { S.mes = mesMover(S.mes, 1); await loadMes(); render(); };
+function ir(tab) { S.tab = tab; localStorage.setItem('h-tab', tab); render(); scrollTo(0, 0); }
+$('#view').addEventListener('click', e => { const b = e.target.closest('[data-ir]'); if (b) ir(b.dataset.ir); });
 $('#fab').onclick = () => S.tab === 'mercado' ? formProducto() : formRapido({ tipo: 'gasto' });
 
 function render() {
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ({ como: 'inicio', movs: 'inicio', ia: 'inicio' }[S.tab] || S.tab)));
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
   $('#fab').textContent = S.tab === 'mercado' ? '+ Producto nuevo' : '+ Gasté';
@@ -311,7 +313,7 @@ function vInicio(v) {
   const heroTxt = base != null
     ? `Tienen <b>${fmt(base)}</b> disponibles. Faltan por pagar <b>${fmt(pendTotal)}</b> este mes.` + (base - pendTotal >= 0 ? ` Les quedarían <b class="pos">${fmt(base - pendTotal)}</b>.` : ` <b class="neg">Faltan ${fmt(pendTotal - base)}.</b>`)
     : `Este mes van <b>${fmt(t.gasto)}</b> en gastos y <b>${fmt(t.ingreso)}</b> en ingresos.`;
-  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div><button class="btn ia-btn" data-ia>💬 Pregúntale a la app<span>¿En qué gastamos más? ¿Nos alcanza?</span></button>` + alertasHTML() + preciosWebInicioHTML() + quickHTML() + `
+  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div><button class="btn ia-btn" data-ia>💬 Pregúntale a la app<span>¿En qué gastamos más? ¿Nos alcanza?</span></button><div class="atajos"><button class="btn" data-ir="como">📊 ¿Cómo vamos?</button><button class="btn" data-ir="movs">📋 Gastos e ingresos</button></div>` + alertasHTML() + preciosWebInicioHTML() + quickHTML() + `
   <button class="btn ver-mas" id="tdet">${S.detalle ? 'Ocultar detalle ▲' : 'Ver detalle del mes ▼'}</button>
   <div id="det" class="${S.detalle ? '' : 'hidden'}">
   <div class="grid" style="margin-bottom:12px">
@@ -896,7 +898,7 @@ function formDeuda(d = {}) {
 // ---------- Más ----------
 function vMas(v) {
   const gastos = S.categorias.filter(c => c.tipo === 'gasto');
-  v.innerHTML = `
+  v.innerHTML = `<div class="atajos"><button class="btn" data-ir="movs">📋 Gastos e ingresos</button><button class="btn" data-ir="como">📊 ¿Cómo vamos?</button></div>
   <div class="card"><h3>Obligaciones fijas del mes</h3><div class="list">${S.obligaciones.filter(o => o.activa).map(o => `<div class="it" data-o="${o.id}"><div><div class="t">${esc(o.nombre)}</div><div class="s">${o.dia ? 'día ' + o.dia + ' · ' : ''}${esc(nom(S.categorias, o.categoria_id))}</div></div><b>${fmt(o.valor)}</b></div>`).join('')}</div>
   <p class="small muted">Total: ${fmt(S.obligaciones.filter(o => o.activa).reduce((s, o) => s + +o.valor, 0))}</p><button class="btn" id="no">Agregar obligación</button></div>
   <div class="card"><h3>Topes por categoría</h3>${gastos.map(c => `<div class="row between" style="margin:6px 0"><span>${esc(c.nombre)}</span><input style="width:130px" inputmode="numeric" data-tope="${c.id}" value="${c.tope ? Math.round(c.tope) : ''}" placeholder="Sin tope"></div>`).join('')}</div>
