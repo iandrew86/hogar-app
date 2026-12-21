@@ -75,10 +75,11 @@ async function loadBase() {
 }
 async function loadMes() {
   const [a, b] = mesRango(S.mes), [pa, pb] = mesRango(mesMover(S.mes, -1));
-  [S.movs, S.movsPrev, S.allMovs] = await Promise.all([
+  [S.movs, S.movsPrev, S.allMovs, S.abonos] = await Promise.all([
     q(sb.from('movimientos').select('*').gte('fecha', a).lte('fecha', b).order('fecha', { ascending: false }).order('id', { ascending: false })),
     q(sb.from('movimientos').select('tipo,valor,categoria_id,ambito').gte('fecha', pa).lte('fecha', pb)),
     q(sb.from('movimientos').select('id,tipo,valor,fecha,cuenta_id,cuenta_destino_id,descripcion,categoria_id,persona_id').order('id', { ascending: false }).limit(2000)),
+    q(sb.from('movimientos').select('deuda_id,valor,fecha').not('deuda_id', 'is', null).order('fecha').order('id')),
   ]);
   calcDiezmo();
 }
@@ -292,7 +293,7 @@ function vInicio(v) {
   const gEfec = S.movs.filter(x => x.tipo === 'gasto' && efectivoIds.includes(x.cuenta_id)).reduce((s, x) => s + +x.valor, 0);
   const { obl, pagadas, oblPend } = estadoOblig();
   const pendTotal = oblPend.reduce((s, o) => s + +o.valor, 0);
-  const deudaTotal = S.deudas.filter(d => d.activa && d.ambito === 'hogar').reduce((s, d) => s + +d.saldo, 0);
+  const deudaTotal = S.deudas.filter(d => d.activa && d.ambito === 'hogar').reduce((s, d) => s + saldoDeuda(d), 0);
 
   const lect = [];
   if (t.ingreso) lect.push(`Van gastados ${Math.round(t.gasto / t.ingreso * 100)}% de los ingresos del mes.`);
@@ -333,7 +334,7 @@ function vInicio(v) {
     const g = gCat[c.id] || 0, tope = +c.tope || 0, p = tope ? Math.min(100, g / tope * 100) : 0;
     return `<div style="margin:8px 0"><div class="row between"><span>${esc(c.nombre)}</span><span>${fmt(g)}${tope ? ' <span class="muted small">/ ' + fmt(tope) + '</span>' : ''}</span></div>${tope ? `<div class="bar ${g > tope ? 'over' : ''}"><div style="width:${p}%"></div></div>` : ''}</div>`;
   }).join('') : '<p class="muted">Sin gastos todavía.</p>'}</div>
-  <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Actualiza los saldos en la pestaña Deudas.</p></div></div>`;
+  <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Baja sola con cada pago (es un cálculo aproximado). Corríjanlo una vez al mes con el extracto en la pestaña Deudas.</p></div></div>`;
   $('#tdet').onclick = () => { S.detalle = !S.detalle; localStorage.setItem('h-det', S.detalle ? '1' : ''); vInicio(v); };
   bindQuick(v);
   v.querySelectorAll('[data-yapague]').forEach(b => b.onclick = () => yaPague(b.dataset.yapague));
@@ -741,14 +742,27 @@ function formProducto(p = {}) {
 }
 
 // ---------- Deudas ----------
+// Saldo estimado: parte del saldo del último extracto (campo saldo, fecha "actualizado") y aplica los pagos posteriores.
+// Con cada pago, primero se cubre el interés de ese mes (tasa EA → mensual) y el resto baja el capital. Sin tasa, todo va a capital.
+function deudaEst(d) {
+  const im = d.tasa_ea ? Math.pow(1 + d.tasa_ea / 100, 1 / 12) - 1 : 0, meses = new Set();
+  let saldo = +d.saldo || 0, capital = 0, interes = 0, n = 0;
+  (S.abonos || []).filter(a => a.deuda_id === d.id && (!d.actualizado || a.fecha > d.actualizado)).forEach(a => {
+    const m = a.fecha.slice(0, 7), int = meses.has(m) ? 0 : Math.min(+a.valor, saldo * im); meses.add(m);
+    const cap = Math.min(saldo, +a.valor - int); saldo -= cap; capital += cap; interes += int; n++;
+  });
+  return { saldo, capital, interes, n };
+}
+const saldoDeuda = d => deudaEst(d).saldo;
 function vDeudas(v) {
   const act = S.deudas.filter(d => d.activa);
   const hogar = act.filter(d => d.ambito !== 'empresa').sort((a, b) => (+b.tasa_ea || 0) - (+a.tasa_ea || 0));
   const emp = act.filter(d => d.ambito === 'empresa');
-  const sum = (a, k) => a.reduce((s, d) => s + (+d[k] || 0), 0);
-  const tabla = arr => `<table><tr><th>Deuda</th><th class="r">Saldo</th><th class="r">Cuota</th><th class="r">Tasa</th></tr>${arr.map(d => `<tr data-d="${d.id}"><td>${esc(d.nombre)}<div class="small muted">${esc(nom(S.personas, d.persona_id))}${d.dia_pago ? ' · día ' + d.dia_pago : ''}</div></td><td class="r">${fmt(d.saldo)}</td><td class="r">${fmt(d.cuota)}</td><td class="r">${d.tasa_ea ? (+d.tasa_ea).toFixed(1) + '%' : '—'}</td></tr>`).join('')}</table>`;
+  const sum = (a, k) => a.reduce((s, d) => s + (k === 'saldo' ? saldoDeuda(d) : +d[k] || 0), 0);
+  const fCorta = f => f ? `${+f.slice(8)} ${MESES[+f.slice(5, 7) - 1].slice(0, 3)}` : '';
+  const tabla = arr => `<table><tr><th>Deuda</th><th class="r">Saldo</th><th class="r">Cuota</th><th class="r">Tasa</th></tr>${arr.map(d => { const e = deudaEst(d); return `<tr data-d="${d.id}"><td>${esc(d.nombre)}<div class="small muted">${esc(nom(S.personas, d.persona_id))}${d.dia_pago ? ' · día ' + d.dia_pago : ''}</div>${e.n ? `<div class="small pos">Abonado a capital ${fmt(e.capital)}${e.interes ? ` · intereses ${fmt(e.interes)}` : ''}</div>` : ''}</td><td class="r">${fmt(e.saldo)}${d.actualizado ? `<div class="small muted">${e.n ? 'aprox.' : 'extracto ' + fCorta(d.actualizado)}</div>` : ''}</td><td class="r">${fmt(d.cuota)}</td><td class="r">${d.tasa_ea ? (+d.tasa_ea).toFixed(1) + '%' : '—'}</td></tr>`; }).join('')}</table>`;
   v.innerHTML = `<div class="grid" style="margin-bottom:12px"><div class="kpi"><div class="l">Deuda del hogar</div><div class="v neg">${fmt(sum(hogar, 'saldo'))}</div></div><div class="kpi"><div class="l">Cuotas al mes</div><div class="v">${fmt(sum(hogar, 'cuota'))}</div></div></div>
-  <div class="card"><h3>Hogar (de la más cara a la más barata)</h3>${tabla(hogar)}<p class="small muted">Toca una deuda para actualizar su saldo. Todo abono extra va primero a la de mayor tasa.</p></div>
+  <div class="card"><h3>Hogar (de la más cara a la más barata)</h3>${tabla(hogar)}<p class="small muted">Cada pago ligado a una deuda baja el saldo solo: primero cubre el interés del mes y el resto va a capital (es aproximado). Una vez al mes toquen cada deuda y pongan el saldo del extracto. Todo abono extra va primero a la de mayor tasa.</p></div>
   <div class="card"><h3>Empresa</h3>${tabla(emp)}</div>
   <button class="btn" id="nd">Agregar deuda</button>`;
   v.querySelectorAll('[data-d]').forEach(r => r.onclick = () => formDeuda(byId(S.deudas, r.dataset.d)));
@@ -758,7 +772,8 @@ function formDeuda(d = {}) {
   const F = $('#dlg-form'), edit = !!d.id;
   F.innerHTML = `<h3 style="margin-top:0">${edit ? 'Actualizar' : 'Nueva'} deuda</h3>
   <label>Nombre</label><input id="dd-n" value="${esc(d.nombre || '')}">
-  <div class="row"><div style="flex:1"><label>Saldo</label><input id="dd-s" inputmode="numeric" value="${d.saldo ? Math.round(d.saldo) : ''}"></div><div style="flex:1"><label>Cuota</label><input id="dd-c" inputmode="numeric" value="${d.cuota ? Math.round(d.cuota) : ''}"></div></div>
+  ${edit && deudaEst(d).n ? `<p class="small muted" style="margin:0">Desde el extracto del ${d.actualizado} van ${deudaEst(d).n} pago(s): saldo aproximado hoy ${fmt(saldoDeuda(d))}. Si tienen el extracto nuevo, escriban su saldo y guarden.</p>` : ''}
+  <div class="row"><div style="flex:1"><label>${edit ? 'Saldo del extracto' : 'Saldo'}</label><input id="dd-s" inputmode="numeric" value="${edit ? Math.round(saldoDeuda(d)) : ''}"></div><div style="flex:1"><label>Cuota</label><input id="dd-c" inputmode="numeric" value="${d.cuota ? Math.round(d.cuota) : ''}"></div></div>
   <div class="row"><div style="flex:1"><label>Tasa EA %</label><input id="dd-t" inputmode="decimal" value="${d.tasa_ea ?? ''}"></div><div style="flex:1"><label>Día de pago</label><input id="dd-d" inputmode="numeric" value="${d.dia_pago ?? ''}"></div></div>
   <div class="row"><div style="flex:1"><label>Titular</label><select id="dd-p">${opts(S.personas, d.persona_id, '—')}</select></div><div style="flex:1"><label>Bolsillo</label><select id="dd-a">${Object.entries(AMBITOS).map(([k, n]) => `<option value="${k}" ${(d.ambito || 'hogar') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
   <label>Nota</label><input id="dd-o" value="${esc(d.nota || '')}">
