@@ -873,7 +873,7 @@ async function refrescar() {
     ind.textContent = dist > 120 ? 'Suelta para actualizar' : 'Jala para actualizar';
     ind.classList.toggle('ready', dist > 120);
   }, { passive: true });
-  addEventListener('touchend', () => { if (y0 == null) return; y0 = null; if (dist > 120) { ind.style.height = '44px'; refrescar(); } else ind.style.height = '0px'; });
+  addEventListener('touchend', () => { if (y0 == null) return; y0 = null; if (dist > 120) { ind.style.height = '44px'; ind.textContent = 'Actualizando…'; location.reload(); } else ind.style.height = '0px'; });
   let oculto = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) oculto = Date.now(); else if (oculto && Date.now() - oculto > 60000) refrescar(); });
 })();
