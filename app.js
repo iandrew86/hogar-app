@@ -972,6 +972,26 @@ function contextoIA() {
   S.deudas.filter(x => x.activa).forEach(x => L.push(`${x.nombre}: saldo ${n(saldoDeuda(x))}, cuota ${x.cuota ? n(x.cuota) : '?'}, tasa ${x.tasa_ea ? x.tasa_ea + '% EA' : 'sin dato'}, día de pago ${x.dia_pago || '?'}, ámbito ${x.ambito || 'hogar'}${x.persona_id ? ', titular ' + nom(S.personas, x.persona_id) : ''}${x.nota ? ', nota: ' + x.nota : ''}`));
   L.push('\n## Movimientos del mes actual (fecha | tipo | valor | categoría | descripción | persona | cuenta | ámbito)');
   S.movs.slice(0, 250).forEach(x => L.push(`${x.fecha} | ${x.tipo} | ${n(x.valor)} | ${x.categoria_id ? cat(x.categoria_id) : '-'} | ${x.descripcion || ''} | ${nom(S.personas, x.persona_id)} | ${nom(S.cuentas, x.cuenta_id)} | ${x.ambito || 'hogar'}`));
-  if (S.listas.length) L.push('\n## Listas de mercado recientes\n' + S.listas.slice(0, 6).map(l => `${l.fecha || ''} ${l.nombre}${l.tienda ? ' en ' + l.tienda : ''}${+l.presupuesto ? ', presupuesto ' + n(l.presupuesto) : ''}`).join('\n'));
+  L.push(contextoMercado());
+  return L.join('\n');
+}
+// Mercado para el asistente: compras por tienda, precios por producto y tienda, comparables e historial de precios pagados.
+function contextoMercado() {
+  const L = [], n = x => Math.round(+x || 0), lst = id => byId(S.listas, id);
+  const tiendaDe = x => lst(x.lista_id)?.tienda || byId(S.productos, x.producto_id)?.tienda || 'sin tienda';
+  const compras = S.items.filter(x => x.comprado || lst(x.lista_id)?.cerrada);
+  L.push('\n## Mercado: compras por lista (fecha | lista | tienda | total comprado | presupuesto)');
+  S.listas.slice(0, 15).forEach(l => { const t = compras.filter(x => x.lista_id === l.id).reduce((s, x) => s + x.cantidad * x.precio, 0); L.push(`${l.fecha || ''} | ${l.nombre} | ${l.tienda || '-'} | ${n(t)} | ${+l.presupuesto ? n(l.presupuesto) : '-'}${l.cerrada ? '' : ' (abierta)'}`); });
+  const porT = {}; compras.forEach(x => { const t = tiendaDe(x), o = porT[t] = porT[t] || { v: 0, k: 0 }; o.v += x.cantidad * x.precio; o.k++; });
+  L.push('Total comprado por tienda (todas las listas): ' + Object.entries(porT).sort((a, b) => b[1].v - a[1].v).map(([t, o]) => `${t} ${n(o.v)} (${o.k} productos)`).join('; '));
+  const g = {}; S.productos.forEach(p => (g[grupoKey(p)] ||= []).push(p));
+  const multi = Object.values(g).filter(a => a.length > 1);
+  L.push('\n## Mismo producto en varias tiendas (precio actual por unidad, de más barato a más caro)');
+  L.push(multi.length ? multi.map(a => [...a].sort((x, y) => x.precio - y.precio)).map(a => `${a[0].grupo || a[0].nombre}${a[0].unidad ? ' (' + a[0].unidad + ')' : ''}: ` + a.map(p => `${p.tienda || '?'} ${n(p.precio)}${p.nombre !== (a[0].grupo || a[0].nombre) ? ' [' + p.nombre + ']' : ''}`).join(' < ')).join('\n') : 'Ninguno todavía: solo hay comparación cuando el mismo producto se registra en dos tiendas (o se les pone el mismo "Comparar con").');
+  L.push('\n## Productos (nombre | categoría | tienda | precio actual | unidad | precios pagados antes: fecha tienda precio)');
+  S.productos.slice(0, 400).forEach(p => {
+    const h = S.items.filter(x => x.producto_id === p.id && (x.comprado || lst(x.lista_id)?.cerrada)).map(x => `${lst(x.lista_id)?.fecha || '?'} ${tiendaDe(x)} ${n(x.precio)}`).sort().reverse().slice(0, 4);
+    L.push(`${p.nombre} | ${p.categoria || ''} | ${p.tienda || '-'} | ${n(p.precio)} | ${p.unidad || ''}${h.length ? ' | ' + h.join(', ') : ''}`);
+  });
   return L.join('\n');
 }
