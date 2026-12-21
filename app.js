@@ -125,10 +125,10 @@ function cmp(a, b, invert) {
 }
 
 // ---------- Botones de registro ----------
-const ICONOS = { 'Mercado': '🛒', 'Transporte y gasolina': '⛽', 'Domicilios y restaurantes': '🍔', 'Café y snacks': '☕', 'Salud': '💊', 'Servicios públicos': '💡', 'Hogar y mantenimiento': '🏠', 'Ropa y calzado': '👕', 'Educación Samuel': '🎒', 'Diezmo y ofrendas': '⛪', 'Deudas y tarjetas': '💳', 'Mascota': '🐶', 'Ocio': '🎉', 'Familia': '👨‍👩‍👦', 'Suscripciones': '📺', 'Seguros': '🛡️', 'Vivienda': '🔑', 'Impuestos': '🧾', 'Proveedores catálogo': '📦', 'Empresa': '💼', 'Apartamento Los Árboles': '🏢', 'Otros': '➕',
+const ICONOS = { 'Mercado': '🛒', 'Transporte y gasolina': '⛽', 'Domicilios y restaurantes': '🍔', 'Café y snacks': '☕', 'Salud': '💊', 'Servicios públicos': '💡', 'Hogar y mantenimiento': '🏠', 'Ropa y calzado': '👕', 'Educación Samuel': '🎒', 'Diezmo': '⛪', 'Ofrendas y primicias': '🙏', 'Deudas y tarjetas': '💳', 'Mascota': '🐶', 'Ocio': '🎉', 'Familia': '👨‍👩‍👦', 'Suscripciones': '📺', 'Seguros': '🛡️', 'Vivienda': '🔑', 'Impuestos': '🧾', 'Proveedores catálogo': '📦', 'Empresa': '💼', 'Apartamento Los Árboles': '🏢', 'Otros': '➕',
   'Sueldo': '💼', 'Comisiones': '📈', 'Prima y bonos': '🎁', 'Arriendo Los Árboles': '🏢', 'Ventas catálogo': '📦', 'Ventas Be Cosmetics': '💄', 'Otras ventas': '🛍️', 'Otros ingresos': '➕' };
 const ico = c => ICONOS[c?.nombre] || '•';
-const CAT_FACIL = ['Mercado', 'Transporte y gasolina', 'Domicilios y restaurantes', 'Café y snacks', 'Salud', 'Hogar y mantenimiento', 'Servicios públicos', 'Ropa y calzado', 'Proveedores catálogo'];
+const CAT_FACIL = ['Mercado', 'Transporte y gasolina', 'Domicilios y restaurantes', 'Café y snacks', 'Salud', 'Hogar y mantenimiento', 'Servicios públicos', 'Ropa y calzado', 'Ofrendas y primicias', 'Proveedores catálogo'];
 function frecuentes() {
   const g = {};
   (S.allMovs || []).filter(x => x.tipo === 'gasto' && x.descripcion && (!S.yo || x.persona_id === S.yo.id)).forEach(x => {
