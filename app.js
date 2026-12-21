@@ -104,11 +104,11 @@ function render() {
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
   $('#fab').textContent = S.tab === 'mercado' ? '+ Producto' : '+ Gasté';
-  $('#fab').classList.toggle('hidden', ['mas', 'deudas', 'como'].includes(S.tab));
+  $('#fab').classList.toggle('hidden', ['mas', 'deudas', 'como', 'ia'].includes(S.tab));
   const na = alertas(); document.querySelector('nav [data-tab=inicio]').classList.toggle('dot', !!(na.atras.length + na.hoy.length));
   $('header').classList.toggle('hidden', !['inicio', 'movs'].includes(S.tab));
   const v = $('#view');
-  ({ inicio: vInicio, como: vComo, movs: vMovs, mercado: vMercado, deudas: vDeudas, mas: vMas })[S.tab](v);
+  ({ inicio: vInicio, como: vComo, movs: vMovs, mercado: vMercado, deudas: vDeudas, mas: vMas, ia: vIA })[S.tab](v);
 }
 
 // ---------- Cálculos ----------
@@ -308,7 +308,7 @@ function vInicio(v) {
   const heroTxt = base != null
     ? `Tienen <b>${fmt(base)}</b> disponibles. Faltan por pagar <b>${fmt(pendTotal)}</b> este mes.` + (base - pendTotal >= 0 ? ` Les quedarían <b class="pos">${fmt(base - pendTotal)}</b>.` : ` <b class="neg">Faltan ${fmt(pendTotal - base)}.</b>`)
     : `Este mes van <b>${fmt(t.gasto)}</b> en gastos y <b>${fmt(t.ingreso)}</b> en ingresos.`;
-  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div>` + alertasHTML() + quickHTML() + `
+  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div><button class="btn ia-btn" data-ia>💬 Pregúntale a la app<span>¿En qué gastamos más? ¿Nos alcanza?</span></button>` + alertasHTML() + quickHTML() + `
   <button class="btn ver-mas" id="tdet">${S.detalle ? 'Ocultar detalle ▲' : 'Ver detalle del mes ▼'}</button>
   <div id="det" class="${S.detalle ? '' : 'hidden'}">
   <div class="grid" style="margin-bottom:12px">
@@ -335,6 +335,7 @@ function vInicio(v) {
     return `<div style="margin:8px 0"><div class="row between"><span>${esc(c.nombre)}</span><span>${fmt(g)}${tope ? ' <span class="muted small">/ ' + fmt(tope) + '</span>' : ''}</span></div>${tope ? `<div class="bar ${g > tope ? 'over' : ''}"><div style="width:${p}%"></div></div>` : ''}</div>`;
   }).join('') : '<p class="muted">Sin gastos todavía.</p>'}</div>
   <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Baja sola con cada pago (es un cálculo aproximado). Corríjanlo una vez al mes con el extracto en la pestaña Deudas.</p></div></div>`;
+  bindIA(v);
   $('#tdet').onclick = () => { S.detalle = !S.detalle; localStorage.setItem('h-det', S.detalle ? '1' : ''); vInicio(v); };
   bindQuick(v);
   v.querySelectorAll('[data-yapague]').forEach(b => b.onclick = () => yaPague(b.dataset.yapague));
@@ -397,7 +398,7 @@ async function vComo(v) {
   if (topSube) frases.push(`Lo que más subió: ${topSube.nombre} (${fmt(gCat[topSube.id])}, el mes pasado ${fmt(gCatAnt[topSube.id] || 0)}).`);
 
   const cats = S.categorias.filter(c => c.tipo === 'gasto' && gCat[c.id]).sort((a, b) => gCat[b.id] - gCat[a.id]);
-  v.innerHTML = `<div class="card semaforo ${estado[0]}"><div class="big">${estado[1]} ${estado[2]}</div>${frases.map(f => `<p>${f}</p>`).join('')}</div>
+  v.innerHTML = `<button class="btn ia-btn" data-resumen>✨ Resumen del mes con consejos<span>Lo escribe el asistente con sus datos</span></button><div class="card semaforo ${estado[0]}"><div class="big">${estado[1]} ${estado[2]}</div>${frases.map(f => `<p>${f}</p>`).join('')}</div>
   <div class="card"><h3>Gasto: este mes vs el pasado</h3>${barras([
     { l: `${MESES[+mAct.slice(5) - 1]} (hasta hoy)`, v: A.gasto, c: 'var(--gas)' },
     { l: `${MESES[+mAnt.slice(5) - 1]} hasta el día ${d}`, v: B.gastoHastaHoy, c: '#c9c2d4' },
@@ -407,6 +408,7 @@ async function vComo(v) {
   <div class="card"><h3>¿Cuánto nos sobró cada mes?</h3><p class="small muted" style="margin-top:-6px">Ingresos menos gastos y ahorro. Rojo = ese mes se gastó más de lo que entró.</p>${columnas(meses.map(m => ({ l: nom3(m), v: libre(m) })))}</div>
   <div class="card"><h3>Ahorro</h3><p style="margin:0 0 6px">En los últimos 6 meses han ahorrado <b class="pos">${fmt(ahorroTot)}</b>.</p>${columnas(meses.map(m => ({ l: nom3(m), v: porMes[m].ahorro, c: 'var(--pri)' })))}<p class="small muted">Para que cuente, registren el ahorro con el tipo "Ahorro".</p></div>
   ${conDatos.length < 3 ? '<p class="small muted" style="text-align:center">La app empezó hace poco: los gráficos se van llenando a medida que registren los movimientos de cada mes.</p>' : ''}`;
+  bindIA(v);
 }
 
 // ---------- Movimientos ----------
@@ -877,3 +879,99 @@ async function refrescar() {
   let oculto = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) oculto = Date.now(); else if (oculto && Date.now() - oculto > 60000) refrescar(); });
 })();
+
+// ---------- Asistente "Pregúntale" ----------
+// La app arma un resumen de sus datos y la función preguntale (Claude) responde. La clave de Claude vive solo en Supabase.
+S.chat = JSON.parse(localStorage.getItem('h-chat') || '[]');
+const IA_SUG = ['¿En qué gastamos más este mes?', '¿Nos alcanza para lo que falta del mes?', '¿Qué deuda pagamos primero?', '¿Dónde podemos recortar?', '¿Cuánto llevamos en mercado?', '¿Cuánto es el diezmo este mes?'];
+function bindIA(v) {
+  v.querySelectorAll('[data-ia]').forEach(b => b.onclick = () => abrirIA());
+  v.querySelectorAll('[data-resumen]').forEach(b => b.onclick = () => abrirIA('resumen'));
+}
+async function abrirIA(modo) {
+  S.iaDesde = S.tab === 'ia' ? S.iaDesde : S.tab; S.tab = 'ia'; render(); scrollTo(0, 0);
+  if (modo === 'resumen') preguntarIA(null, true);
+}
+function guardarChat() { S.chat = S.chat.slice(-20); localStorage.setItem('h-chat', JSON.stringify(S.chat)); }
+// Texto de la IA → HTML: solo **negrita** y viñetas "- ".
+function mdLite(t) {
+  return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split('\n').map(l => /^\s*[-•]\s+/.test(l) ? `<li>${l.replace(/^\s*[-•]\s+/, '')}</li>` : l.trim() ? `<p>${l}</p>` : '').join('').replace(/(<li>.*?<\/li>)+/g, m => `<ul>${m}</ul>`);
+}
+function vIA(v) {
+  v.innerHTML = `<div class="row between" style="margin:4px 2px 10px"><button class="btn sm" id="ia-x">‹ Volver</button><b>💬 Pregúntale</b>${S.chat.length ? '<button class="btn sm" id="ia-clr">Borrar</button>' : '<span style="width:60px"></span>'}</div>
+  <div id="ia-chat">${S.chat.length ? '' : `<div class="burbuja ia"><p>Hola${S.yo ? ', ' + esc(S.yo.nombre) : ''} 👋 Pregúntame lo que quieras sobre la plata de la casa. Respondo con lo que tienen registrado en la app.</p></div>`}${S.chat.map(m => `<div class="burbuja ${m.rol}">${m.rol === 'ia' ? mdLite(m.texto) : esc(m.texto)}</div>`).join('')}</div>
+  <div class="sug">${IA_SUG.map(t => `<button class="chip-btn">${t}</button>`).join('')}<button class="chip-btn" data-resumen>✨ Resumen del mes</button></div>
+  <div class="ia-in"><textarea id="ia-q" rows="2" placeholder="Escribe tu pregunta…"></textarea><button class="btn primary" id="ia-send">Enviar</button></div>`;
+  $('#ia-x').onclick = () => { S.tab = S.iaDesde && S.iaDesde !== 'ia' ? S.iaDesde : 'inicio'; render(); };
+  if ($('#ia-clr')) $('#ia-clr').onclick = () => { S.chat = []; guardarChat(); vIA(v); };
+  v.querySelectorAll('.chip-btn:not([data-resumen])').forEach(b => b.onclick = () => preguntarIA(b.textContent));
+  bindIA(v);
+  $('#ia-send').onclick = () => { const t = $('#ia-q').value.trim(); if (t) preguntarIA(t); };
+  $('#ia-q').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ia-send').click(); } };
+  const last = $('#ia-chat').lastElementChild; if (S.chat.length && last) last.scrollIntoView({ block: 'start' });
+}
+async function preguntarIA(pregunta, resumen) {
+  if (S.iaOcupado) return; S.iaOcupado = true;
+  const v = $('#view'), historial = S.chat.slice(-10);
+  S.chat.push({ rol: 'yo', texto: resumen ? '✨ Resumen del mes con consejos' : pregunta });
+  vIA(v);
+  const chat = $('#ia-chat'); chat.insertAdjacentHTML('beforeend', '<div class="burbuja ia pensando" id="ia-wait">Pensando… ⏳</div>'); $('#ia-wait').scrollIntoView({ block: 'end' });
+  let texto, err;
+  try {
+    // El asistente siempre mira el mes actual.
+    if (S.mes !== today().slice(0, 7)) { S.mes = today().slice(0, 7); await loadMes(); }
+    if (!S.hist || S.histKey !== S.movs.length + '|' + today()) await loadHist();
+    const contexto = contextoIA(), clave = S.mes + '|' + S.movs.length + '|' + today();
+    const cache = JSON.parse(localStorage.getItem('h-res') || 'null');
+    if (resumen && cache?.clave === clave) texto = cache.texto;
+    else {
+      const { data, error } = await sb.functions.invoke('preguntale', { body: { modo: resumen ? 'resumen' : 'chat', pregunta, historial, contexto, quien: S.yo?.nombre || '' } });
+      err = data?.error; if (error && !err) { try { err = (await error.context.json()).error; } catch { err = error.message; } }
+      texto = data?.texto;
+      if (resumen && texto) localStorage.setItem('h-res', JSON.stringify({ clave, texto }));
+    }
+  } catch (e) { err = e.message; }
+  S.iaOcupado = false;
+  if (texto) S.chat.push({ rol: 'ia', texto }); else S.chat.pop();
+  guardarChat();
+  if (S.tab !== 'ia') return;
+  vIA(v);
+  if (!texto) { $('#ia-chat').insertAdjacentHTML('beforeend', `<div class="burbuja ia error">No pude responder ahora (${esc(err || 'sin respuesta')}). Intenta de nuevo en un momento.</div>`); if (pregunta) $('#ia-q').value = pregunta; }
+}
+// Resumen en texto de todo lo que la app sabe, para que el asistente responda con datos reales.
+function contextoIA() {
+  const hoy = today(), mAct = hoy.slice(0, 7), mAnt = mesMover(mAct, -1), d = +hoy.slice(8);
+  const L = [], cat = id => nom(S.categorias, id) || 'Sin categoría', n = x => Math.round(+x || 0);
+  const diasMes = new Date(+mAct.slice(0, 4), +mAct.slice(5), 0).getDate();
+  L.push(`Hoy: ${hoy} (día ${d} de ${diasMes}). Mes actual: ${MESES[+mAct.slice(5) - 1]} ${mAct.slice(0, 4)}.`);
+  L.push(`Personas: ${S.personas.map(p => p.nombre).join(', ')}.`);
+  L.push('Ámbitos: hogar = gastos de la casa; catalogo = negocio de catálogo de Ángela; empresa = empresa (aparte).');
+  const t = totales(S.movs);
+  L.push(`\n## Mes actual (todos los ámbitos)\nIngresos ${n(t.ingreso)}, gastos ${n(t.gasto)}, ahorro ${n(t.ahorro)}, retiros de efectivo ${n(t.retiro)}, saldo del mes ${n(t.saldo)}.`);
+  const porAmb = {}; S.movs.forEach(x => { const a = x.ambito || 'hogar', o = porAmb[a] = porAmb[a] || { ingreso: 0, gasto: 0 }; if (o[x.tipo] != null) o[x.tipo] += +x.valor; });
+  L.push('Por ámbito: ' + Object.entries(porAmb).map(([a, o]) => `${a}: ingresos ${n(o.ingreso)}, gastos ${n(o.gasto)}`).join('; ') + '.');
+  L.push('Ingresos por persona: ' + S.personas.map(p => `${p.nombre} ${n(S.movs.filter(x => x.tipo === 'ingreso' && x.persona_id === p.id).reduce((s, x) => s + +x.valor, 0))}`).join(', ') + '.');
+  // Historial 6 meses
+  const meses = [5, 4, 3, 2, 1, 0].map(i => mesMover(mAct, -i)), pm = {}, pc = {};
+  (S.hist || []).forEach(x => { const m = x.fecha.slice(0, 7); const o = pm[m] = pm[m] || { ingreso: 0, gasto: 0, ahorro: 0, hastaHoy: 0 }; if (o[x.tipo] == null) return; o[x.tipo] += +x.valor; if (x.tipo === 'gasto') { if (+x.fecha.slice(8) <= d) o.hastaHoy += +x.valor; const k = m + '|' + cat(x.categoria_id); pc[k] = (pc[k] || 0) + +x.valor; } });
+  L.push('\n## Últimos 6 meses (ingresos / gastos / ahorro / gasto hasta el mismo día del mes)');
+  meses.forEach(m => { const o = pm[m] || { ingreso: 0, gasto: 0, ahorro: 0, hastaHoy: 0 }; L.push(`${m}: ${n(o.ingreso)} / ${n(o.gasto)} / ${n(o.ahorro)} / ${n(o.hastaHoy)}`); });
+  L.push('\n## Gasto por categoría (mes actual | mes pasado | tope mensual si tiene)');
+  S.categorias.filter(c => c.tipo === 'gasto').map(c => [c, pc[mAct + '|' + c.nombre] || 0, pc[mAnt + '|' + c.nombre] || 0]).filter(([c, a, b]) => a || b || c.tope).sort((x, y) => y[1] - x[1])
+    .forEach(([c, a, b]) => L.push(`${c.nombre}: ${n(a)} | ${n(b)}${c.tope ? ' | tope ' + n(c.tope) : ''}`));
+  L.push('\nCategorías por mes (últimos 6 meses): ' + Object.entries(pc).filter(([k]) => k.slice(0, 7) !== mAct).map(([k, v]) => `${k.replace('|', ' ')} ${n(v)}`).join('; '));
+  L.push('\n## Plata disponible por cuenta (saldo calculado)');
+  S.cuentas.filter(c => c.activa !== false).forEach(c => { const s = saldoCuenta(c); L.push(`${c.nombre} (${c.tipo || 'cuenta'}${c.persona_id ? ', de ' + nom(S.personas, c.persona_id) : ''}): ${s == null ? 'sin saldo inicial' : n(s)}`); });
+  if (S.mes === mAct) {
+    const { obl, pagadas } = estadoOblig();
+    L.push('\n## Pagos fijos del mes (obligaciones)');
+    obl.forEach(o => { const v = diaVence(o), ok = pagadas.has(o.id); L.push(`${o.nombre}: ${n(o.valor)}, día ${v || '?'}, ${ok ? 'PAGADO' : v && v < d ? 'ATRASADO' : 'pendiente'}${o.pagada_hasta ? ', pagado por adelantado hasta ' + o.pagada_hasta : ''}`); });
+  }
+  if (S.diezmo) L.push(`\nDiezmo: se entrega el primer sábado del mes = 10% de los ingresos del hogar del mes anterior. Este mes: ${n(S.diezmo.total)} (ya dado ${n(S.diezmo.dado)}). Lo que va del mes daría para el próximo: ${n(S.diezmo.prox)}.`);
+  L.push('\n## Deudas activas (saldo estimado hoy; tasa efectiva anual)');
+  S.deudas.filter(x => x.activa).forEach(x => L.push(`${x.nombre}: saldo ${n(saldoDeuda(x))}, cuota ${x.cuota ? n(x.cuota) : '?'}, tasa ${x.tasa_ea ? x.tasa_ea + '% EA' : 'sin dato'}, día de pago ${x.dia_pago || '?'}, ámbito ${x.ambito || 'hogar'}${x.persona_id ? ', titular ' + nom(S.personas, x.persona_id) : ''}${x.nota ? ', nota: ' + x.nota : ''}`));
+  L.push('\n## Movimientos del mes actual (fecha | tipo | valor | categoría | descripción | persona | cuenta | ámbito)');
+  S.movs.slice(0, 250).forEach(x => L.push(`${x.fecha} | ${x.tipo} | ${n(x.valor)} | ${x.categoria_id ? cat(x.categoria_id) : '-'} | ${x.descripcion || ''} | ${nom(S.personas, x.persona_id)} | ${nom(S.cuentas, x.cuenta_id)} | ${x.ambito || 'hogar'}`));
+  if (S.listas.length) L.push('\n## Listas de mercado recientes\n' + S.listas.slice(0, 6).map(l => `${l.fecha || ''} ${l.nombre}${l.tienda ? ' en ' + l.tienda : ''}${+l.presupuesto ? ', presupuesto ' + n(l.presupuesto) : ''}`).join('\n'));
+  return L.join('\n');
+}
