@@ -1,4 +1,4 @@
-// Lee la foto de una factura de mercado con Claude y devuelve tienda, fecha, productos y total.
+// Lee la foto de una factura de mercado con Claude Sonnet 5.5 y devuelve tienda, fecha, productos y total.
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
 
     const client = new Anthropic({ apiKey });
     const r = await client.beta.messages.create({
-      model: "claude-opus-5-5",
+      model: "claude-sonnet-5-5",
       max_tokens: 8000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",

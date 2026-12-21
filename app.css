@@ -137,3 +137,5 @@ nav{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)!important}
 .chip-btn{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:18px;padding:7px 12px;font-size:13px;color:var(--pri)}
 .ia-in{display:flex;gap:8px;align-items:flex-end;position:sticky;bottom:calc(env(safe-area-inset-bottom) + 80px);background:var(--bg);padding:6px 0}
 .ia-in textarea{flex:1;font-size:16px;border:1px solid var(--line);border-radius:12px;padding:10px;resize:none;font-family:inherit}
+.ayuda{background:#f3effb;border-radius:10px;padding:8px 12px;margin:0 0 10px;font-size:14px;line-height:1.4;color:var(--ink)}
+.tabs2 button{font-size:14px;padding:10px 8px}

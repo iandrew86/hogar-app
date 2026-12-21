@@ -103,7 +103,7 @@ function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
-  $('#fab').textContent = S.tab === 'mercado' ? '+ Producto' : '+ Gasté';
+  $('#fab').textContent = S.tab === 'mercado' ? '+ Producto nuevo' : '+ Gasté';
   $('#fab').classList.toggle('hidden', ['mas', 'deudas', 'como', 'ia'].includes(S.tab));
   const na = alertas(); document.querySelector('nav [data-tab=inicio]').classList.toggle('dot', !!(na.atras.length + na.hoy.length));
   $('header').classList.toggle('hidden', !['inicio', 'movs'].includes(S.tab));
@@ -506,6 +506,12 @@ function historial(pid, lidActual) {
   const prev = S.items.filter(x => x.producto_id === pid && x.lista_id !== lidActual).map(x => ({ ...x, f: byId(S.listas, x.lista_id)?.fecha || '' })).sort((a, b) => b.f.localeCompare(a.f));
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
+const AYUDA_MERCADO = {
+  elegir: 'Antes de salir: busca lo que necesitan y toca <b>+</b> para agregarlo a la lista.',
+  lista: 'Lo que van a comprar y cuánto costaría. Puedes cambiar cantidades aquí.',
+  tienda: 'En la tienda: marca ✓ cada cosa al echarla al carro. Si dudas de un precio, usa <b>¿Está barato?</b>. Al pagar, sube la foto de la factura.',
+  precios: 'Compara lo que cuesta el mismo producto en cada tienda que han visitado.',
+};
 function vMercado(v) {
   const L = lista();
   if (!L) { v.innerHTML = `<div class="card"><p>No hay listas.</p><button class="btn primary" id="nl">Nueva lista</button> <button class="btn" id="fac">📷 Subir factura</button></div>`; $('#nl').onclick = nuevaLista; $('#fac').onclick = () => subirFactura(null); return; }
@@ -518,11 +524,12 @@ function vMercado(v) {
   v.innerHTML = `
   <div class="card sticky-total">
     <div class="row between"><select id="ml" style="flex:1">${S.listas.map(l => `<option value="${l.id}" ${l.id === L.id ? 'selected' : ''}>${esc(l.nombre || 'Lista')} · ${l.fecha}${l.cerrada ? ' ✓' : ''}</option>`).join('')}</select><button class="btn sm" id="nl">Nueva</button></div>
-    <div class="row between" style="margin-top:8px"><span>Total <b>${fmt(total)}</b> · en el carro ${fmt(carro)}</span><button class="btn sm" id="pres">${pres ? 'Tope ' + fmt(pres) : 'Poner tope'}</button></div>
+    <div class="row between" style="margin-top:8px"><span>Costaría <b>${fmt(total)}</b> · ya en el carro ${fmt(carro)}</span><button class="btn sm" id="pres">${pres ? 'Límite ' + fmt(pres) : 'Poner límite'}</button></div>
     ${pres ? `<div class="bar ${p > 1 ? 'over' : ''}"><div style="width:${Math.min(100, p * 100)}%;${p >= .9 && p <= 1 ? 'background:#e9b44c' : ''}"></div></div>` : ''}
     <p class="small muted" style="margin:6px 0 0">Saldo del mes en finanzas: <b class="${t.saldo < 0 ? 'neg' : ''}">${fmt(t.saldo)}</b>${L.cerrada ? ' · <span class="chip cheap">Compra cerrada y registrada</span>' : ''}</p>
   </div>
-  <div class="tabs2">${[['elegir', '1. Elegir'], ['lista', `2. Mi lista (${its.length})`], ['tienda', '3. 🛒 En la tienda'], ['precios', 'Precios']].map(([k, n]) => `<button class="btn ${S.mTab === k ? 'on' : ''}" data-mt="${k}">${n}</button>`).join('')}</div>
+  <div class="tabs2">${[['elegir', '📝 1. ¿Qué necesitamos?'], ['lista', `📋 2. Mi lista (${its.length})`], ['tienda', '🛒 3. Estoy comprando'], ['precios', '💲 ¿Dónde es más barato?']].map(([k, n]) => `<button class="btn ${S.mTab === k ? 'on' : ''}" data-mt="${k}">${n}</button>`).join('')}</div>
+  <p class="ayuda">${AYUDA_MERCADO[S.mTab] || ''}</p>
   ${L.cerrada ? `<div class="card"><p style="margin:0 0 8px"><b>✓ Esta compra ya quedó registrada${L.tienda ? ' (' + esc(L.tienda) + ')' : ''}.</b></p><button class="btn primary grande" id="nl2" style="width:100%">Empezar una lista nueva</button></div>` : ''}
   <div id="mv"></div>
   <button class="btn grande" id="fac" style="width:100%;margin-top:10px">📷 Subir foto de la factura</button>
@@ -534,6 +541,7 @@ function vMercado(v) {
   $('#pres').onclick = async () => { const r = await pedir('Tope de esta lista', [{ label: 'Valor máximo (0 para quitar)', valor: pres || '', num: true }]); if (!r) return; L.presupuesto = Number(r[0].replace(/[^\d]/g, '')) || 0; await q(sb.from('listas').update({ presupuesto: L.presupuesto }).eq('id', L.id)); vMercado(v); };
   v.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { S.mTab = b.dataset.mt; vMercado(v); });
   const mv = $('#mv');
+  $('#fab').classList.toggle('hidden', S.mTab === 'tienda' || S.mTab === 'precios');
 
   if (S.mTab === 'elegir') {
     const prods = S.productos.filter(p => (!S.fCat || p.categoria === S.fCat) && (!S.fTienda || p.tienda === S.fTienda) && (!S.fBus || p.nombre.toLowerCase().includes(S.fBus.toLowerCase())));
@@ -562,7 +570,9 @@ function vMercado(v) {
     if (S.mTab === 'tienda') {
       const pend = its.filter(x => !x.comprado).length;
       mv.innerHTML = `<div class="card"><label style="margin-top:0">¿Dónde están mercando?</label><input id="lt" list="dl-lt" placeholder="Ej: D1, Éxito, plaza" value="${esc(L.tienda || '')}"><datalist id="dl-lt">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
-        <p class="small muted" style="margin:8px 0 0">${its.length ? `Marca cada producto al echarlo al carro. Faltan <b>${pend}</b>.` : 'Tu lista está vacía. Puedes armarla en "1. Elegir" o, al pagar, subir la foto de la factura.'}</p></div>` + orden.map(cat => `<div class="card tienda"><h3>${esc(cat)}</h3>${grupos[cat].map(([x, pr]) => `<label class="it-t ${x.comprado ? 'done' : ''}"><input type="checkbox" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}><span class="t">${esc(pr.nombre)}</span><span class="q">×${+x.cantidad}</span></label>`).join('')}</div>`).join('') + (L.cerrada ? '' : '<div class="card"><button class="btn acc grande" id="cc" style="width:100%">Terminé: registrar la compra</button></div>');
+        <p class="small muted" style="margin:8px 0 0">${its.length ? `Marca cada producto al echarlo al carro. Faltan <b>${pend}</b>.` : 'Tu lista está vacía. Puedes armarla en "1. ¿Qué necesitamos?" o, al pagar, subir la foto de la factura.'}</p></div>` + `<div class="card barato"><h3>💲 ¿Está barato?</h3><p class="small muted" style="margin-top:-6px">Antes de echarlo al carro, compara con lo que cuesta en otras tiendas.</p><div class="row"><button class="btn primary" id="eb-foto" style="flex:1">📷 Foto del precio</button><button class="btn" id="eb-txt" style="flex:1">✍️ Escribirlo</button></div></div>` + orden.map(cat => `<div class="card tienda"><h3>${esc(cat)}</h3>${grupos[cat].map(([x, pr]) => `<label class="it-t ${x.comprado ? 'done' : ''}"><input type="checkbox" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}><span class="t">${esc(pr.nombre)}</span><span class="q">×${+x.cantidad}</span></label>`).join('')}</div>`).join('') + (L.cerrada ? '' : '<div class="card"><button class="btn acc grande" id="cc" style="width:100%">Terminé: registrar la compra</button></div>');
+      $('#eb-foto').onclick = () => fotoEtiqueta(L);
+      $('#eb-txt').onclick = () => estaBarato(L, {});
       $('#lt').onchange = async e => { L.tienda = e.target.value.trim(); await q(sb.from('listas').update({ tienda: L.tienda }).eq('id', L.id)); };
       mv.querySelectorAll('[data-b]').forEach(c => c.onchange = async () => { const x = map[c.dataset.b]; x.comprado = c.checked; await q(sb.from('lista_items').update({ comprado: x.comprado }).eq('lista_id', L.id).eq('producto_id', x.producto_id)); vMercado(v); });
       if ($('#cc')) $('#cc').onclick = () => cerrarCompra(L, carro || total);
@@ -576,7 +586,7 @@ function vMercado(v) {
       return `<div class="it ${x.comprado ? 'done' : ''}"><input type="checkbox" style="width:22px;height:22px" data-b="${pr.id}" ${x.comprado ? 'checked' : ''}>
       <div style="flex:1"><div class="t">${esc(pr.nombre)}</div><div class="s">${fmt(x.precio)} × ${+x.cantidad} = ${fmt(x.precio * x.cantidad)} · ${esc(pr.tienda || '')}${extra}</div></div>
       <div class="qty"><button data-q="${pr.id}" data-d="-1">−</button><span>${+x.cantidad}</span><button data-q="${pr.id}" data-d="1">+</button></div></div>`;
-    }).join('')}</div></div>`).join('') || '<div class="card muted">La lista está vacía. Ve a Elegir.</div>';
+    }).join('')}</div></div>`).join('') || '<div class="card muted">La lista está vacía. Ve a "1. ¿Qué necesitamos?" y toca + en lo que falta.</div>';
     mv.innerHTML += `<div class="card">
       ${ahorroPosible > 0 ? `<p>Si cambias a la opción más barata ahorras <b class="pos">${fmt(ahorroPosible)}</b>.</p>` : ''}
       <div class="row wrap"><button class="btn" id="qc">Quitar lo comprado</button><button class="btn danger" id="vc">Vaciar lista</button>
@@ -648,10 +658,10 @@ async function asegurarTienda(n) {
   if (!n || S.tiendas.some(t => t.nombre.toLowerCase() === n.toLowerCase())) return;
   const t = { id: slugT(n), nombre: n }; S.tiendas.push(t); await sb.from('tiendas').upsert(t);
 }
-function achicar(f) {
+function achicar(f, max = 2000) {
   return new Promise((ok, ko) => {
     const img = new Image();
-    img.onload = () => { const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', .85).split(',')[1]); };
+    img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', .85).split(',')[1]); };
     img.onerror = () => ko(new Error('la imagen no se pudo abrir')); img.src = URL.createObjectURL(f);
   });
 }
@@ -994,4 +1004,80 @@ function contextoMercado() {
     L.push(`${p.nombre} | ${p.categoria || ''} | ${p.tienda || '-'} | ${n(p.precio)} | ${p.unidad || ''}${h.length ? ' | ' + h.join(', ') : ''}`);
   });
   return L.join('\n');
+}
+
+// ---------- ¿Está barato? (en la tienda) ----------
+// Foto de la etiqueta (Claude Haiku 5.5, muy barato) o nombre y precio escritos; compara con el catálogo y el historial.
+const normN = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ');
+function parecidos(nombre, iguales = []) {
+  const ws = normN(nombre).split(/\s+/).filter(w => w.length > 2); const ig = new Set(iguales.map(normN));
+  return S.productos.map(p => { const pw = normN(p.nombre); const sc = ig.has(pw) ? 2 : ws.length ? ws.filter(w => pw.includes(w)).length / ws.length : 0; return { p, sc }; })
+    .filter(x => x.sc >= 0.6).sort((a, b) => b.sc - a.sc || a.p.precio - b.p.precio).slice(0, 8).map(x => x.p);
+}
+function fotoEtiqueta(L) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    toast('Leyendo el precio…');
+    try {
+      const imagen = await achicar(f, 1024);
+      const { data, error } = await sb.functions.invoke('leer-etiqueta', { body: { imagen, tipo: 'image/jpeg', productos: [...new Set(S.productos.map(p => p.nombre))] } });
+      let msg = data?.error; if (error && !msg) { try { msg = (await error.context.json()).error; } catch { msg = error.message; } }
+      if (msg) { toast('No pude leer la foto: ' + msg); return estaBarato(L, {}); }
+      estaBarato(L, data || {});
+    } catch (e) { toast('No pude leer la foto: ' + e.message); estaBarato(L, {}); }
+  };
+  inp.click();
+}
+function estaBarato(L, d) {
+  const F = $('#dlg-form');
+  F.innerHTML = `<h3 style="margin-top:0">💲 ¿Está barato?</h3>
+  <label>Producto</label><input id="eb-n" list="dl-eb" placeholder="Ej: Arroz Diana 1 kg" value="${esc(d.nombre || '')}"><datalist id="dl-eb">${[...new Set(S.productos.map(p => p.nombre))].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+  <div class="row"><div style="flex:1"><label>Precio aquí</label><input id="eb-p" inputmode="numeric" value="${d.precio ? Math.round(d.precio) : ''}"></div><div style="flex:1"><label>Tienda</label><input id="eb-t" list="dl-lt2" value="${esc(L.tienda || '')}" placeholder="¿Dónde estás?"><datalist id="dl-lt2">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist></div></div>
+  <div id="eb-res" style="margin-top:12px"></div>
+  <div class="row between" style="margin-top:14px;flex-wrap:wrap;gap:6px"><button type="button" class="btn" id="eb-x">Cerrar</button><div class="row" style="gap:6px"><button type="button" class="btn" id="eb-g">Guardar precio</button>${L.cerrada ? '' : '<button type="button" class="btn primary" id="eb-c">Al carro 🛒</button>'}</div></div>`;
+  $('#dlg').showModal();
+  const val = () => ({ nombre: $('#eb-n').value.trim(), precio: Number($('#eb-p').value.replace(/[^\d]/g, '')) || 0, tienda: $('#eb-t').value.trim() });
+  let match = [];
+  const pinta = () => {
+    const { nombre, precio, tienda } = val(); const r = $('#eb-res');
+    if (!nombre) { r.innerHTML = '<p class="small muted">Escribe el producto (o elige uno de la lista) y su precio.</p>'; match = []; return; }
+    match = parecidos(nombre, d.iguales);
+    const otras = match.filter(p => normN(p.tienda) !== normN(tienda));
+    const hist = S.items.filter(x => match.some(p => p.id === x.producto_id) && (x.comprado || byId(S.listas, x.lista_id)?.cerrada)).map(x => ({ x, l: byId(S.listas, x.lista_id), p: byId(S.productos, x.producto_id) })).sort((a, b) => (b.l?.fecha || '').localeCompare(a.l?.fecha || '')).slice(0, 4);
+    const min = otras.length ? otras.reduce((a, b) => +a.precio <= +b.precio ? a : b) : null;
+    let ver = '';
+    if (!precio) ver = '<p class="small muted">Escribe el precio que ves para compararlo.</p>';
+    else if (!match.length) ver = '<div class="semaforo gris card" style="margin:0"><b>🤔 No lo tengo registrado en otra tienda.</b><p class="small">Guarda el precio y la próxima vez te digo si está barato.</p></div>';
+    else if (min && +min.precio < precio) ver = `<div class="card semaforo mal" style="margin:0"><b>🔴 En ${esc(min.tienda || 'otra tienda')} está a ${fmt(min.precio)}</b><p class="small">Aquí pagarías ${fmt(precio - min.precio)} más (${Math.round((precio - min.precio) / min.precio * 100)}%).</p></div>`;
+    else ver = `<div class="card semaforo bien" style="margin:0"><b>🟢 Buen precio</b><p class="small">${min ? `Es igual o más barato que en ${esc(min.tienda || 'otras tiendas')} (${fmt(min.precio)}).` : 'No lo tienen más barato en otra tienda.'}</p></div>`;
+    r.innerHTML = ver + (match.length ? `<div class="list small" style="margin-top:8px">${match.map(p => `<div class="it"><span>${esc(p.nombre)} · ${esc(p.tienda || '?')}</span><b class="${precio && +p.precio < precio ? 'pos' : ''}">${fmt(p.precio)}</b></div>`).join('')}</div>` : '')
+      + (hist.length ? `<p class="small muted" style="margin:6px 0 0">Lo que pagaron antes: ${hist.map(h => `${h.l?.fecha || ''} ${esc(h.l?.tienda || h.p?.tienda || '')} ${fmt(h.x.precio)}`).join(' · ')}</p>` : '');
+  };
+  ['eb-n', 'eb-p', 'eb-t'].forEach(id => $('#' + id).oninput = pinta); pinta();
+  $('#eb-x').onclick = () => $('#dlg').close();
+  // Guarda (o actualiza) el producto con el precio de esta tienda, ligado al más parecido para que la comparación lo agrupe.
+  const guardar = async () => {
+    const { nombre, precio, tienda } = val();
+    if (!nombre || !precio) { toast('Falta el producto o el precio'); return null; }
+    if (!tienda) { toast('Escribe en qué tienda estás'); return null; }
+    await asegurarTienda(tienda);
+    if (L.tienda !== tienda && !L.cerrada) { L.tienda = tienda; await sb.from('listas').update({ tienda }).eq('id', L.id); }
+    const now = new Date().toISOString(), base = match[0];
+    let pr = S.productos.find(p => normN(p.nombre) === normN(nombre) && normN(p.tienda) === normN(tienda));
+    if (pr) { pr.precio = precio; pr.actualizado = now; await q(sb.from('productos').update({ precio, actualizado: now }).eq('id', pr.id)); }
+    else {
+      pr = { id: 'p' + Date.now().toString(36), nombre, precio, unidad: d.unidad || base?.unidad || 'und', categoria: base?.categoria || d.categoria || 'Despensa', tienda, grupo: base ? (base.grupo || base.nombre) : '', actualizado: now };
+      await q(sb.from('productos').insert(pr)); S.productos.push(pr);
+    }
+    return pr;
+  };
+  $('#eb-g').onclick = async () => { if (await guardar()) { $('#dlg').close(); toast('Precio guardado'); render(); } };
+  if ($('#eb-c')) $('#eb-c').onclick = async () => {
+    const pr = await guardar(); if (!pr) return;
+    const e0 = S.items.find(x => x.lista_id === L.id && x.producto_id === pr.id);
+    const row = { lista_id: L.id, producto_id: pr.id, cantidad: e0 ? +e0.cantidad : 1, comprado: true, precio: pr.precio };
+    await q(sb.from('lista_items').upsert(row)); if (e0) Object.assign(e0, row); else S.items.push(row);
+    $('#dlg').close(); toast('Echado al carro 🛒'); render();
+  };
 }
