@@ -21,7 +21,7 @@ const SCHEMA = {
         properties: {
           nombre: { type: "string", description: "Nombre claro del producto en español, sin códigos" },
           cantidad: { type: "number" },
-          unidad: { type: "string", description: "und, kg, lb, g, l, ml, docena, paquete, bolsa, caja, six-pack o atado" },
+          unidad: { type: "string", description: "und, kg, lb, g, l, ml o paquete" },
           precio_unitario: { type: "number" },
           total_linea: { type: "number" },
           categoria: { type: "string", enum: ["Frutas y verduras", "Despensa", "Proteínas vegetales", "Panes sin gluten", "Panadería y preparados", "Enlatados y salsas", "Congelados", "Snacks y dulces", "Lácteos", "Carnes", "Aseo personal", "Aseo hogar", "Desechables"] },
