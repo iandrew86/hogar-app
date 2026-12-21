@@ -730,12 +730,13 @@ function revisarFactura(L, d) {
   };
   pintar(); $('#dlg').showModal();
 }
+const UNIDADES = [['', 'Empaque'], ['und', 'Unidad'], ['lb', 'Libra'], ['kg', 'Kilo'], ['g', 'Gramos'], ['l', 'Litro'], ['ml', 'Mililitros'], ['docena', 'Docena'], ['paquete', 'Paquete'], ['bolsa', 'Bolsa'], ['caja', 'Caja'], ['six-pack', 'Six-pack / combo'], ['atado', 'Atado (verduras)']];
 function formProducto(p = {}) {
   const edit = !!p.id, F = $('#dlg-form');
   F.innerHTML = `<h3 style="margin-top:0">${edit ? 'Editar' : 'Nuevo'} producto</h3>
     <label>Nombre</label><input id="pp-n" value="${esc(p.nombre || '')}">
     <div class="row"><div style="flex:1"><label>Precio <span class="muted small">(si no lo sabes, déjalo vacío)</span></label><input id="pp-p" inputmode="numeric" placeholder="Sin precio aún" value="${p.precio ? Math.round(p.precio) : ''}"></div>
-    <div style="flex:1"><label>Unidad</label><select id="pp-u">${['', 'und', 'lb', 'kg'].map(u => `<option value="${u}" ${p.unidad === u ? 'selected' : ''}>${u || 'empaque'}</option>`).join('')}</select></div></div>
+    <div style="flex:1"><label>Unidad</label><select id="pp-u">${[...UNIDADES, ...(p.unidad && !UNIDADES.some(u => u[0] === p.unidad) ? [[p.unidad, p.unidad]] : [])].map(([u, n]) => `<option value="${u}" ${(p.unidad || '') === u ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
     <label>Categoría</label><select id="pp-c">${CAT_MERCADO.map(c => `<option ${p.categoria === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <label>Tienda</label><input id="pp-t" list="dl-t" value="${esc(p.tienda || '')}"><datalist id="dl-t">${S.tiendas.map(t => `<option value="${esc(t.nombre)}">`).join('')}</datalist>
     <label>Comparar con (mismo texto en productos equivalentes)</label><input id="pp-g" value="${esc(p.grupo || '')}" placeholder="Ej: arroz 1 kg">
