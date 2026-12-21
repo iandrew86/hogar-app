@@ -108,3 +108,14 @@ main{padding-bottom:150px}
 .fac-it .fq{width:64px}.fac-it .fp{flex:1}
 .tabs2{flex-wrap:wrap}
 .tabs2 button{min-width:45%}
+.alerta{border:2px solid var(--gas);background:#fff8f1}.alerta.mal{border-color:var(--bad);background:#fff4f5}
+.alerta .it{flex-wrap:wrap;gap:6px}
+nav button.dot{position:relative}nav button.dot::after{content:'';position:absolute;top:7px;right:calc(50% - 26px);width:8px;height:8px;border-radius:50%;background:var(--bad)}
+.semaforo .big{font-size:19px;font-weight:700;margin-bottom:6px}.semaforo p{margin:4px 0}
+.semaforo.bien{border-left:6px solid var(--ok)}.semaforo.regular{border-left:6px solid #e9b949}.semaforo.mal{border-left:6px solid var(--bad)}.semaforo.gris{border-left:6px solid var(--line)}
+.hb{margin:8px 0}.hb .bar{height:12px}
+.cols{display:flex;gap:6px;align-items:flex-end;margin-top:6px}
+.col{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}
+.col .small{font-size:11px;white-space:nowrap}
+.pila{height:110px;width:100%;display:flex;align-items:flex-end;justify-content:center}.pila>div{width:70%;max-width:34px;border-radius:6px 6px 0 0;min-height:2px}
+nav button{white-space:normal!important;line-height:1.15}

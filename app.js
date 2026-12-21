@@ -103,10 +103,11 @@ function render() {
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
   $('#fab').textContent = S.tab === 'mercado' ? '+ Producto' : '+ Gasté';
-  $('#fab').classList.toggle('hidden', S.tab === 'mas' || S.tab === 'deudas');
+  $('#fab').classList.toggle('hidden', ['mas', 'deudas', 'como'].includes(S.tab));
+  const na = alertas(); document.querySelector('nav [data-tab=inicio]').classList.toggle('dot', !!(na.atras.length + na.hoy.length));
   $('header').classList.toggle('hidden', !['inicio', 'movs'].includes(S.tab));
   const v = $('#view');
-  ({ inicio: vInicio, movs: vMovs, mercado: vMercado, deudas: vDeudas, mas: vMas })[S.tab](v);
+  ({ inicio: vInicio, como: vComo, movs: vMovs, mercado: vMercado, deudas: vDeudas, mas: vMas })[S.tab](v);
 }
 
 // ---------- Cálculos ----------
@@ -235,6 +236,44 @@ function cardSaldos() {
 }
 
 // ---------- Inicio ----------
+// Obligaciones del mes visible: cuáles están pagadas (con "Pagar" o adelantadas con pagada_hasta) y cuáles faltan.
+function estadoOblig() {
+  const pagadas = new Set([...S.movs.filter(x => x.obligacion_id).map(x => x.obligacion_id), ...S.obligaciones.filter(o => o.pagada_hasta && o.pagada_hasta >= mesRango(S.mes)[0]).map(o => o.id)]);
+  const obl = S.obligaciones.filter(o => o.activa);
+  if (S.diezmo) { pagadas.delete(S.diezmo.id); if (S.diezmo.total && !+byId(S.obligaciones, S.diezmo.id).valor) pagadas.add(S.diezmo.id); }
+  const oblPend = obl.filter(o => !pagadas.has(o.id) && !(S.diezmo && o.id === S.diezmo.id && !S.diezmo.total));
+  return { obl, pagadas, oblPend };
+}
+// Día del mes en que vence: el que tenga, o el primer sábado para el diezmo.
+function diaVence(o) {
+  if (o.dia) return o.dia;
+  if (S.diezmo && o.id === S.diezmo.id) { const [y, m] = S.mes.split('-').map(Number); const w = new Date(y, m - 1, 1).getDay(); return 1 + (6 - w + 7) % 7; }
+  return null;
+}
+// Alertas: pagos atrasados, que vencen hoy o en los próximos 3 días (solo en el mes actual).
+function alertas() {
+  if (S.mes !== today().slice(0, 7)) return { atras: [], hoy: [], pronto: [] };
+  const d = new Date().getDate(), r = { atras: [], hoy: [], pronto: [] };
+  estadoOblig().oblPend.forEach(o => { const v = diaVence(o); if (!v || !+o.valor) return; if (v < d) r.atras.push(o); else if (v === d) r.hoy.push(o); else if (v - d <= 3) r.pronto.push(o); });
+  return r;
+}
+function alertasHTML() {
+  const a = alertas(); if (!a.atras.length && !a.hoy.length && !a.pronto.length) return '';
+  const fila = (o, et) => `<div class="it"><div><div class="t">${esc(o.nombre)}</div><div class="s">${et} · ${fmt(o.valor)}</div></div><div class="row" style="gap:6px"><button class="btn sm" data-pagar="${o.id}">Pagar</button><button class="btn sm ghost" data-yapague="${o.id}">Ya lo pagué</button></div></div>`;
+  const d = new Date().getDate();
+  return `<div class="card alerta ${a.atras.length ? 'mal' : ''}"><h3>🔔 ${a.atras.length ? `Tienen ${a.atras.length} pago${a.atras.length > 1 ? 's' : ''} atrasado${a.atras.length > 1 ? 's' : ''}` : a.hoy.length ? 'Hoy hay que pagar' : 'Se vienen pagos'}</h3><div class="list">
+    ${a.atras.map(o => fila(o, `<b class="neg">Atrasado ${d - diaVence(o)} día${d - diaVence(o) > 1 ? 's' : ''}</b> (era el ${diaVence(o)})`)).join('')}
+    ${a.hoy.map(o => fila(o, '<b class="gas">Vence hoy</b>')).join('')}
+    ${a.pronto.map(o => fila(o, `Vence el ${diaVence(o)} (en ${diaVence(o) - d} día${diaVence(o) - d > 1 ? 's' : ''})`)).join('')}
+  </div><p class="small muted" style="margin:6px 0 0">Si ya lo pagaron por fuera de la app, toquen "Ya lo pagué" y deja de avisar este mes.</p></div>`;
+}
+async function yaPague(id) {
+  const o = byId(S.obligaciones, id), antes = o.pagada_hasta, fin = mesRango(S.mes)[1];
+  await q(sb.from('obligaciones').update({ pagada_hasta: fin }).eq('id', id));
+  o.pagada_hasta = fin; render();
+  toast(`${o.nombre}: marcado como pagado ✓`, async () => { await q(sb.from('obligaciones').update({ pagada_hasta: antes }).eq('id', id)); o.pagada_hasta = antes; toast('Deshecho'); render(); });
+}
+
 function vInicio(v) {
   const t = totales(S.movs), tp = totales(S.movsPrev);
   const [y, mo] = S.mes.split('-').map(Number);
@@ -251,10 +290,7 @@ function vInicio(v) {
   const efectivoIds = S.cuentas.filter(c => c.tipo === 'efectivo').map(c => c.id);
   const retiros = S.movs.filter(x => x.tipo === 'retiro').reduce((s, x) => s + +x.valor, 0);
   const gEfec = S.movs.filter(x => x.tipo === 'gasto' && efectivoIds.includes(x.cuenta_id)).reduce((s, x) => s + +x.valor, 0);
-  const pagadas = new Set([...S.movs.filter(x => x.obligacion_id).map(x => x.obligacion_id), ...S.obligaciones.filter(o => o.pagada_hasta && o.pagada_hasta >= mesRango(S.mes)[0]).map(o => o.id)]);
-  const obl = S.obligaciones.filter(o => o.activa);
-  if (S.diezmo) { pagadas.delete(S.diezmo.id); if (S.diezmo.total && !+byId(S.obligaciones, S.diezmo.id).valor) pagadas.add(S.diezmo.id); }
-  const oblPend = obl.filter(o => !pagadas.has(o.id) && !(S.diezmo && o.id === S.diezmo.id && !S.diezmo.total));
+  const { obl, pagadas, oblPend } = estadoOblig();
   const pendTotal = oblPend.reduce((s, o) => s + +o.valor, 0);
   const deudaTotal = S.deudas.filter(d => d.activa && d.ambito === 'hogar').reduce((s, d) => s + +d.saldo, 0);
 
@@ -271,7 +307,7 @@ function vInicio(v) {
   const heroTxt = base != null
     ? `Tienen <b>${fmt(base)}</b> disponibles. Faltan por pagar <b>${fmt(pendTotal)}</b> este mes.` + (base - pendTotal >= 0 ? ` Les quedarían <b class="pos">${fmt(base - pendTotal)}</b>.` : ` <b class="neg">Faltan ${fmt(pendTotal - base)}.</b>`)
     : `Este mes van <b>${fmt(t.gasto)}</b> en gastos y <b>${fmt(t.ingreso)}</b> en ingresos.`;
-  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div>` + quickHTML() + `
+  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div>` + alertasHTML() + quickHTML() + `
   <button class="btn ver-mas" id="tdet">${S.detalle ? 'Ocultar detalle ▲' : 'Ver detalle del mes ▼'}</button>
   <div id="det" class="${S.detalle ? '' : 'hidden'}">
   <div class="grid" style="margin-bottom:12px">
@@ -300,10 +336,76 @@ function vInicio(v) {
   <div class="card"><h3>Deuda del hogar</h3><div class="row between"><span>Saldo total</span><b class="neg">${fmt(deudaTotal)}</b></div><p class="small muted">Actualiza los saldos en la pestaña Deudas.</p></div></div>`;
   $('#tdet').onclick = () => { S.detalle = !S.detalle; localStorage.setItem('h-det', S.detalle ? '1' : ''); vInicio(v); };
   bindQuick(v);
+  v.querySelectorAll('[data-yapague]').forEach(b => b.onclick = () => yaPague(b.dataset.yapague));
   v.querySelectorAll('[data-pagar]').forEach(b => b.onclick = () => {
     const o = byId(S.obligaciones, b.dataset.pagar);
     formMov({ tipo: 'gasto', valor: o.valor, categoria_id: o.categoria_id, cuenta_id: o.cuenta_id, descripcion: o.nombre, obligacion_id: o.id, deuda_id: o.deuda_id });
   });
+}
+
+// ---------- ¿Cómo vamos? ----------
+async function loadHist() {
+  const desde = mesRango(mesMover(today().slice(0, 7), -5))[0];
+  S.hist = await q(sb.from('movimientos').select('tipo,valor,fecha,categoria_id').gte('fecha', desde).lte('fecha', today()));
+  S.histKey = S.movs.length + '|' + today();
+}
+function barras(filas, color) { // filas: [{l, v, s?}] — barras horizontales simples
+  const max = Math.max(1, ...filas.map(f => Math.abs(f.v)));
+  return filas.map(f => `<div class="hb"><div class="row between"><span>${f.l}</span><b>${fmt(f.v)}</b></div><div class="bar"><div style="width:${Math.abs(f.v) / max * 100}%;background:${f.c || color}"></div></div>${f.s ? `<div class="small muted">${f.s}</div>` : ''}</div>`).join('');
+}
+function columnas(cols) { // cols: [{l, v}] — columnas por mes, verdes si positivo, rojas si negativo
+  const max = Math.max(1, ...cols.map(c => Math.abs(c.v)));
+  return `<div class="cols">${cols.map(c => `<div class="col" title="${fmt(c.v)}"><span class="small">${c.v ? (c.v < 0 ? '-' : '') + fmt(Math.abs(c.v) / 1000) + 'k' : '–'}</span><div class="pila"><div style="height:${Math.abs(c.v) / max * 100}%;background:${c.v < 0 ? 'var(--bad)' : c.c || 'var(--ok)'}"></div></div><span class="small muted">${c.l}</span></div>`).join('')}</div>`;
+}
+async function vComo(v) {
+  if (!S.hist || S.histKey !== S.movs.length + '|' + today()) { v.innerHTML = '<p class="muted" style="padding:20px">Calculando…</p>'; await loadHist(); if (S.tab !== 'como') return; }
+  const hoy = today(), mAct = hoy.slice(0, 7), d = +hoy.slice(8), mAnt = mesMover(mAct, -1);
+  const meses = [5, 4, 3, 2, 1, 0].map(i => mesMover(mAct, -i));
+  const porMes = {}; meses.forEach(m => porMes[m] = { ingreso: 0, gasto: 0, ahorro: 0, gastoHastaHoy: 0 });
+  const gCat = {}, gCatAnt = {};
+  S.hist.forEach(x => {
+    const m = x.fecha.slice(0, 7), t = porMes[m]; if (!t || t[x.tipo] == null) return;
+    t[x.tipo] += +x.valor;
+    if (x.tipo === 'gasto') {
+      if (+x.fecha.slice(8) <= d) t.gastoHastaHoy += +x.valor;
+      if (m === mAct) gCat[x.categoria_id] = (gCat[x.categoria_id] || 0) + +x.valor;
+      if (m === mAnt) gCatAnt[x.categoria_id] = (gCatAnt[x.categoria_id] || 0) + +x.valor;
+    }
+  });
+  const A = porMes[mAct], B = porMes[mAnt], nom3 = m => MESES[+m.slice(5) - 1].slice(0, 3);
+  const libre = m => porMes[m].ingreso - porMes[m].gasto - porMes[m].ahorro;
+  const diasMes = new Date(+mAct.slice(0, 4), +mAct.slice(5), 0).getDate();
+  const proy = d > 3 ? A.gasto / d * diasMes : null;
+  const conDatos = meses.filter(m => porMes[m].ingreso || porMes[m].gasto);
+  const ahorroTot = meses.reduce((s, m) => s + porMes[m].ahorro, 0);
+
+  // Semáforo en palabras sencillas
+  let estado, frases = [];
+  const { oblPend } = S.mes === mAct ? estadoOblig() : { oblPend: [] };
+  const falta = oblPend.reduce((s, o) => s + +o.valor, 0);
+  const quedaria = A.ingreso - A.gasto - A.ahorro - falta;
+  if (!A.ingreso && !A.gasto) estado = ['gris', '🤔', 'Todavía no hay datos de este mes'];
+  else if (quedaria < 0) estado = ['mal', '🔴', 'Vamos mal: este mes no alcanza'];
+  else if (B.gastoHastaHoy && A.gasto > B.gastoHastaHoy * 1.1) estado = ['regular', '🟡', 'Ojo: estamos gastando más que el mes pasado'];
+  else estado = ['bien', '🟢', 'Vamos bien'];
+  if (B.gastoHastaHoy) { const p = pct(A.gasto, B.gastoHastaHoy); frases.push(Math.abs(p) < 3 ? 'Llevan gastado lo mismo que el mes pasado a esta fecha.' : `A esta fecha llevan gastado ${Math.abs(p)}% ${p > 0 ? 'más' : 'menos'} que el mes pasado (${fmt(A.gasto)} contra ${fmt(B.gastoHastaHoy)}).`); }
+  if (proy) frases.push(`A este ritmo, el mes cierra con gastos de unos ${fmt(proy)}.`);
+  if (falta) frases.push(`Faltan ${fmt(falta)} en pagos del mes. Después de pagarlos ${quedaria >= 0 ? `les quedarían ${fmt(quedaria)}` : `faltarían ${fmt(-quedaria)}`}.`);
+  if (A.ahorro) frases.push(`Este mes han ahorrado ${fmt(A.ahorro)}. 👏`);
+  const topSube = S.categorias.filter(c => c.tipo === 'gasto' && (gCat[c.id] || 0) > (gCatAnt[c.id] || 0) * 1.2 && (gCat[c.id] || 0) - (gCatAnt[c.id] || 0) > 50000).sort((a, b) => (gCat[b.id] - (gCatAnt[b.id] || 0)) - (gCat[a.id] - (gCatAnt[a.id] || 0)))[0];
+  if (topSube) frases.push(`Lo que más subió: ${topSube.nombre} (${fmt(gCat[topSube.id])}, el mes pasado ${fmt(gCatAnt[topSube.id] || 0)}).`);
+
+  const cats = S.categorias.filter(c => c.tipo === 'gasto' && gCat[c.id]).sort((a, b) => gCat[b.id] - gCat[a.id]);
+  v.innerHTML = `<div class="card semaforo ${estado[0]}"><div class="big">${estado[1]} ${estado[2]}</div>${frases.map(f => `<p>${f}</p>`).join('')}</div>
+  <div class="card"><h3>Gasto: este mes vs el pasado</h3>${barras([
+    { l: `${MESES[+mAct.slice(5) - 1]} (hasta hoy)`, v: A.gasto, c: 'var(--gas)' },
+    { l: `${MESES[+mAnt.slice(5) - 1]} hasta el día ${d}`, v: B.gastoHastaHoy, c: '#c9c2d4' },
+    { l: `${MESES[+mAnt.slice(5) - 1]} completo`, v: B.gasto, c: '#c9c2d4' },
+  ])}</div>
+  <div class="card"><h3>¿En qué se va la plata este mes?</h3>${cats.length ? barras(cats.map(c => ({ l: `${ico(c)} ${esc(c.nombre)}`, v: gCat[c.id], s: gCatAnt[c.id] ? `mes pasado ${fmt(gCatAnt[c.id])}` : '' })), 'var(--gas)') : '<p class="muted">Sin gastos todavía.</p>'}</div>
+  <div class="card"><h3>¿Cuánto nos sobró cada mes?</h3><p class="small muted" style="margin-top:-6px">Ingresos menos gastos y ahorro. Rojo = ese mes se gastó más de lo que entró.</p>${columnas(meses.map(m => ({ l: nom3(m), v: libre(m) })))}</div>
+  <div class="card"><h3>Ahorro</h3><p style="margin:0 0 6px">En los últimos 6 meses han ahorrado <b class="pos">${fmt(ahorroTot)}</b>.</p>${columnas(meses.map(m => ({ l: nom3(m), v: porMes[m].ahorro, c: 'var(--pri)' })))}<p class="small muted">Para que cuente, registren el ahorro con el tipo "Ahorro".</p></div>
+  ${conDatos.length < 3 ? '<p class="small muted" style="text-align:center">La app empezó hace poco: los gráficos se van llenando a medida que registren los movimientos de cada mes.</p>' : ''}`;
 }
 
 // ---------- Movimientos ----------
