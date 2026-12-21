@@ -71,6 +71,7 @@ async function loadBase() {
   S.items = await q(sb.from('lista_items').select('*'));
   if (!S.listaId || !byId(S.listas, S.listaId)) S.listaId = S.listas[0]?.id;
   S.yo = S.personas.find(p => p.nombre === S.yoNombre) || null;
+  if (S.movs) calcDiezmo();
 }
 async function loadMes() {
   const [a, b] = mesRango(S.mes), [pa, pb] = mesRango(mesMover(S.mes, -1));
@@ -79,6 +80,15 @@ async function loadMes() {
     q(sb.from('movimientos').select('tipo,valor,categoria_id').gte('fecha', pa).lte('fecha', pb)),
     q(sb.from('movimientos').select('id,tipo,valor,fecha,cuenta_id,cuenta_destino_id,descripcion,categoria_id,persona_id').order('id', { ascending: false }).limit(2000)),
   ]);
+  calcDiezmo();
+}
+// Diezmo: 10% de los ingresos del hogar del mes (sin transferencias ni ventas de catálogo/empresa), menos lo ya dado con "Pagar".
+function calcDiezmo() {
+  const o = S.obligaciones.find(x => x.activa && /^diezmo/i.test(x.nombre)); if (!o) return;
+  const ing = S.movs.filter(x => x.tipo === 'ingreso' && (x.ambito || 'hogar') === 'hogar').reduce((s, x) => s + +x.valor, 0);
+  const dado = S.movs.filter(x => x.obligacion_id === o.id).reduce((s, x) => s + +x.valor, 0);
+  o.valor = Math.max(0, Math.round(ing * 0.1) - dado);
+  S.diezmo = { id: o.id, ing, dado, total: Math.round(ing * 0.1) };
 }
 
 // ---------- Navegación ----------
@@ -242,7 +252,8 @@ function vInicio(v) {
   const gEfec = S.movs.filter(x => x.tipo === 'gasto' && efectivoIds.includes(x.cuenta_id)).reduce((s, x) => s + +x.valor, 0);
   const pagadas = new Set([...S.movs.filter(x => x.obligacion_id).map(x => x.obligacion_id), ...S.obligaciones.filter(o => o.pagada_hasta && o.pagada_hasta >= mesRango(S.mes)[0]).map(o => o.id)]);
   const obl = S.obligaciones.filter(o => o.activa);
-  const oblPend = obl.filter(o => !pagadas.has(o.id));
+  if (S.diezmo) { pagadas.delete(S.diezmo.id); if (S.diezmo.total && !+byId(S.obligaciones, S.diezmo.id).valor) pagadas.add(S.diezmo.id); }
+  const oblPend = obl.filter(o => !pagadas.has(o.id) && !(S.diezmo && o.id === S.diezmo.id && !S.diezmo.total));
   const pendTotal = oblPend.reduce((s, o) => s + +o.valor, 0);
   const deudaTotal = S.deudas.filter(d => d.activa && d.ambito === 'hogar').reduce((s, d) => s + +d.saldo, 0);
 
@@ -279,7 +290,7 @@ function vInicio(v) {
   </div>
   <div class="card"><h3>Obligaciones del mes</h3><p class="small muted" style="margin-top:-6px">Al tocar "Pagar" se abre el registro del gasto ya lleno. Eliges la cuenta, guardas, y queda marcada como pagada.</p><div class="list">${obl.map(o => {
     const ok = pagadas.has(o.id);
-    return `<div class="it ${ok ? 'done' : ''}"><div><div class="t">${esc(o.nombre)}</div><div class="s">${o.dia ? 'día ' + o.dia + ' · ' : ''}${fmt(o.valor)}</div></div>${ok ? '<span class="chip cheap">Pagado</span>' : `<button class="btn sm" data-pagar="${o.id}">Pagar</button>`}</div>`;
+    return `<div class="it ${ok ? 'done' : ''}"><div><div class="t">${esc(o.nombre)}</div><div class="s">${o.dia ? 'día ' + o.dia + ' · ' : ''}${fmt(o.valor)}${S.diezmo && o.id === S.diezmo.id ? `<br>10% de ${fmt(S.diezmo.ing)} que entraron este mes = ${fmt(S.diezmo.total)}${S.diezmo.dado ? ` · ya dado ${fmt(S.diezmo.dado)}` : ''}` : ''}</div></div>${ok ? '<span class="chip cheap">Pagado</span>' : S.diezmo && o.id === S.diezmo.id && !S.diezmo.total ? '<span class="small muted">Sin ingresos aún</span>' : `<button class="btn sm" data-pagar="${o.id}">Pagar</button>`}</div>`;
   }).join('')}</div></div>
   <div class="card"><h3>Gasto por categoría</h3>${cats.length ? cats.map(c => {
     const g = gCat[c.id] || 0, tope = +c.tope || 0, p = tope ? Math.min(100, g / tope * 100) : 0;
