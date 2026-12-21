@@ -77,18 +77,19 @@ async function loadMes() {
   const [a, b] = mesRango(S.mes), [pa, pb] = mesRango(mesMover(S.mes, -1));
   [S.movs, S.movsPrev, S.allMovs] = await Promise.all([
     q(sb.from('movimientos').select('*').gte('fecha', a).lte('fecha', b).order('fecha', { ascending: false }).order('id', { ascending: false })),
-    q(sb.from('movimientos').select('tipo,valor,categoria_id').gte('fecha', pa).lte('fecha', pb)),
+    q(sb.from('movimientos').select('tipo,valor,categoria_id,ambito').gte('fecha', pa).lte('fecha', pb)),
     q(sb.from('movimientos').select('id,tipo,valor,fecha,cuenta_id,cuenta_destino_id,descripcion,categoria_id,persona_id').order('id', { ascending: false }).limit(2000)),
   ]);
   calcDiezmo();
 }
-// Diezmo: 10% de los ingresos del hogar del mes (sin transferencias ni ventas de catálogo/empresa), menos lo ya dado con "Pagar".
+// Diezmo: se entrega el primer sábado del mes con el 10% de lo que entró el mes anterior (sin transferencias ni ventas de catálogo/empresa), menos lo ya dado este mes con "Pagar".
 function calcDiezmo() {
   const o = S.obligaciones.find(x => x.activa && /^diezmo/i.test(x.nombre)); if (!o) return;
-  const ing = S.movs.filter(x => x.tipo === 'ingreso' && (x.ambito || 'hogar') === 'hogar').reduce((s, x) => s + +x.valor, 0);
+  const suma = arr => (arr || []).filter(x => x.tipo === 'ingreso' && (x.ambito || 'hogar') === 'hogar').reduce((s, x) => s + +x.valor, 0);
+  const ing = suma(S.movsPrev), ingAct = suma(S.movs);
   const dado = S.movs.filter(x => x.obligacion_id === o.id).reduce((s, x) => s + +x.valor, 0);
   o.valor = Math.max(0, Math.round(ing * 0.1) - dado);
-  S.diezmo = { id: o.id, ing, dado, total: Math.round(ing * 0.1) };
+  S.diezmo = { id: o.id, ing, dado, total: Math.round(ing * 0.1), prox: Math.round(ingAct * 0.1) };
 }
 
 // ---------- Navegación ----------
@@ -290,7 +291,7 @@ function vInicio(v) {
   </div>
   <div class="card"><h3>Obligaciones del mes</h3><p class="small muted" style="margin-top:-6px">Al tocar "Pagar" se abre el registro del gasto ya lleno. Eliges la cuenta, guardas, y queda marcada como pagada.</p><div class="list">${obl.map(o => {
     const ok = pagadas.has(o.id);
-    return `<div class="it ${ok ? 'done' : ''}"><div><div class="t">${esc(o.nombre)}</div><div class="s">${o.dia ? 'día ' + o.dia + ' · ' : ''}${fmt(o.valor)}${S.diezmo && o.id === S.diezmo.id ? `<br>10% de ${fmt(S.diezmo.ing)} que entraron este mes = ${fmt(S.diezmo.total)}${S.diezmo.dado ? ` · ya dado ${fmt(S.diezmo.dado)}` : ''}` : ''}</div></div>${ok ? '<span class="chip cheap">Pagado</span>' : S.diezmo && o.id === S.diezmo.id && !S.diezmo.total ? '<span class="small muted">Sin ingresos aún</span>' : `<button class="btn sm" data-pagar="${o.id}">Pagar</button>`}</div>`;
+    return `<div class="it ${ok ? 'done' : ''}"><div><div class="t">${esc(o.nombre)}</div><div class="s">${o.dia ? 'día ' + o.dia + ' · ' : ''}${fmt(o.valor)}${S.diezmo && o.id === S.diezmo.id ? `<br>Primer sábado · 10% de ${fmt(S.diezmo.ing)} que entraron el mes pasado = ${fmt(S.diezmo.total)}${S.diezmo.dado ? ` · ya dado ${fmt(S.diezmo.dado)}` : ''}<br>Lo que va de este mes da ${fmt(S.diezmo.prox)} para el próximo` : ''}</div></div>${ok ? '<span class="chip cheap">Pagado</span>' : S.diezmo && o.id === S.diezmo.id && !S.diezmo.total ? '<span class="small muted">Sin ingresos el mes pasado</span>' : `<button class="btn sm" data-pagar="${o.id}">Pagar</button>`}</div>`;
   }).join('')}</div></div>
   <div class="card"><h3>Gasto por categoría</h3>${cats.length ? cats.map(c => {
     const g = gCat[c.id] || 0, tope = +c.tope || 0, p = tope ? Math.min(100, g / tope * 100) : 0;
