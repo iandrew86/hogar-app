@@ -43,12 +43,18 @@ Deno.serve(async (req) => {
     });
     const { data: ok } = await sb.rpc("es_miembro");
     if (!ok) return json({ error: "Sin acceso" }, 403);
-    if (!Deno.env.get("ANTHROPIC_API_KEY")) return json({ error: "Falta la clave ANTHROPIC_API_KEY en Supabase" }, 500);
+    // La clave vive como secreto de la función o, si no, en la tabla privada config_privada (solo la lee el service role).
+    let apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+    if (!apiKey) {
+      const adm = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+      apiKey = (await adm.from("config_privada").select("valor").eq("clave", "ANTHROPIC_API_KEY").maybeSingle()).data?.valor;
+    }
+    if (!apiKey) return json({ error: "Falta la clave de Claude en Supabase" }, 500);
 
     const { imagen, tipo, tiendas = [], productos = [] } = await req.json();
     if (!imagen) return json({ error: "No llegó la foto" }, 400);
 
-    const client = new Anthropic();
+    const client = new Anthropic({ apiKey });
     const r = await client.beta.messages.create({
       model: "claude-opus-5-5",
       max_tokens: 8000,
