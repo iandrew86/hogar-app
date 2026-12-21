@@ -166,6 +166,67 @@ async function actualizar(adm: any) {
   return { subieron, bajaron, iguales, sinDato };
 }
 
+// Éxito y Carulla bloquean consultas directas: se usan los resultados de Google (vía Serper.dev), que muestran su precio.
+// Solo para los productos que más compran (y los de listas abiertas). Precio "según Google": vence en 2 días si no se renueva.
+const SCHEMA_G = {
+  type: "object",
+  properties: {
+    elecciones: { type: "array", items: { type: "object", properties: {
+      id: { type: "string" }, tienda: { type: "string" },
+      indice: { type: "integer", description: "resultado elegido o -1" },
+      precio: { type: "number", description: "precio final que se paga hoy (con descuento si lo hay), en pesos; 0 si no aparece" },
+      oferta: { type: "boolean", description: "true si el resultado muestra descuento" },
+      cantidad: { type: "number" }, unidad_base: { type: "string", enum: ["g", "ml", "und"] },
+    }, required: ["id", "tienda", "indice", "precio", "oferta", "cantidad", "unidad_base"], additionalProperties: false } },
+  },
+  required: ["elecciones"], additionalProperties: false,
+};
+async function google(adm: any, apiKey: string, serper: string, limite: number) {
+  const { data: prods } = await adm.from("productos").select("id,nombre,precio,unidad,tienda");
+  const { data: its } = await adm.from("lista_items").select("producto_id");
+  const freq: Record<string, number> = {};
+  (its || []).forEach((x: any) => freq[x.producto_id] = (freq[x.producto_id] || 0) + 1);
+  const elegidos = (prods || []).filter((p: any) => freq[p.id]).sort((a: any, b: any) => freq[b.id] - freq[a.id]).slice(0, limite);
+  const sitios: Record<string, string> = { exito: "exito.com", carulla: "carulla.com" };
+  const res: Record<string, Record<string, any[]>> = {};
+  const tareas = elegidos.flatMap((p: any) => Object.keys(sitios).map((t) => [p, t] as [any, string]));
+  await pool(tareas, 5, async ([p, t]) => {
+    const r = await fetch("https://google.serper.dev/search", { method: "POST", headers: { "X-API-KEY": serper, "Content-Type": "application/json" }, body: JSON.stringify({ q: `site:${sitios[t]} ${limpiar(p.nombre)}`, gl: "co", hl: "es", num: 6 }) }).then((x) => x.ok ? x.json() : null).catch(() => null);
+    ((res[p.id] ||= {})[t] = (r?.organic || []).map((o: any) => ({ titulo: o.title, texto: o.snippet, link: o.link })));
+  });
+  const client = new Anthropic({ apiKey });
+  const filas: any[] = [];
+  const vence = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  for (let i = 0; i < elegidos.length; i += 5) {
+    const lote = elegidos.slice(i, i + 5);
+    const desc = lote.map((p: any) => ({ id: p.id, producto: p.nombre, precio_que_pagan: +p.precio || null, unidad: p.unidad || "",
+      resultados: Object.fromEntries(Object.entries(res[p.id] || {}).map(([t, arr]) => [t, arr.map((o, j) => `${j}: ${o.titulo} — ${o.texto}`)])) }));
+    const r = await client.messages.create({
+      model: "claude-haiku-5-5", max_tokens: 16000,
+      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA_G } },
+      messages: [{ role: "user", content: `Resultados de Google de las tiendas Éxito y Carulla (Colombia). Para cada producto y tienda elige el resultado que sea ESE MISMO producto en una presentación parecida a la que compran y que muestre precio en el texto. Si hay precio tachado y precio con descuento, usa el de descuento (ignora precios solo con tarjeta) y marca oferta. Si ninguno sirve o no hay precio, indice -1. Da el tamaño en unidad base (g, ml o und).\n${JSON.stringify(desc)}` }],
+    } as any);
+    const txt = (r.content.find((b: any) => b.type === "text") as any)?.text || "{}";
+    let el: any[] = []; try { el = JSON.parse(txt).elecciones || []; } catch { /* sin respuesta */ }
+    for (const e of el) {
+      const t = norm(e.tienda), o = res[e.id]?.[t]?.[e.indice];
+      if (!o || !(e.precio > 0) || !sitios[t]) continue;
+      filas.push({ producto_id: e.id, tienda: t, ref: "google", nombre_web: o.titulo, url: o.link, cantidad: e.cantidad || null, unidad_base: e.unidad_base, precio: Math.round(e.precio), oferta: !!e.oferta, vence, actualizado: new Date().toISOString() });
+    }
+  }
+  // Guarda con historial y cambio de precio
+  const { data: prev } = await adm.from("precios_web").select("producto_id,tienda,precio").in("tienda", ["exito", "carulla"]);
+  const ant = Object.fromEntries((prev || []).map((f: any) => [f.producto_id + "|" + f.tienda, +f.precio]));
+  const now = new Date().toISOString();
+  filas.forEach((f) => { const a = ant[f.producto_id + "|" + f.tienda]; if (a && a !== f.precio) { f.precio_ant = a; f.cambio_en = now; } });
+  if (filas.length) {
+    await adm.from("precios_web").upsert(filas);
+    const h = filas.filter((f) => ant[f.producto_id + "|" + f.tienda] !== f.precio).map((f) => ({ producto_id: f.producto_id, tienda: f.tienda, precio: f.precio }));
+    if (h.length) await adm.from("precios_web_hist").insert(h);
+  }
+  return { productos: elegidos.length, consultas: tareas.length, guardados: filas.length };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -187,6 +248,12 @@ Deno.serve(async (req) => {
       if (apiKey) res.emparejar = await emparejar(adm, apiKey, Math.min(+limite || 12, 24));
     }
     if (modo === "actualizar" || modo === "todo") res.actualizar = await actualizar(adm);
+    if (modo === "google") {
+      const apiKey = Deno.env.get("ANTHROPIC_API_KEY") || (await cfg("ANTHROPIC_API_KEY"));
+      const serper = await cfg("SERPER_API_KEY");
+      if (apiKey && serper) res.google = await google(adm, apiKey, serper, Math.min(+body.limite || 30, 40));
+      else res.google = "falta clave";
+    }
     if (modo === "probar") {
       const q = body.q || "arroz";
       for (const [k, t] of Object.entries(TIENDAS)) {
