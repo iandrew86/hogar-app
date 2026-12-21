@@ -70,6 +70,7 @@ async function loadBase() {
     q(sb.from('listas').select('*').order('fecha', { ascending: false })),
   ]);
   S.items = await q(sb.from('lista_items').select('*'));
+  S.web = (await sb.from('precios_web').select('*').not('precio', 'is', null)).data || [];
   if (!S.listaId || !byId(S.listas, S.listaId)) S.listaId = S.listas[0]?.id;
   S.yo = S.personas.find(p => p.nombre === S.yoNombre) || null;
   if (S.movs) calcDiezmo();
@@ -309,7 +310,7 @@ function vInicio(v) {
   const heroTxt = base != null
     ? `Tienen <b>${fmt(base)}</b> disponibles. Faltan por pagar <b>${fmt(pendTotal)}</b> este mes.` + (base - pendTotal >= 0 ? ` Les quedarían <b class="pos">${fmt(base - pendTotal)}</b>.` : ` <b class="neg">Faltan ${fmt(pendTotal - base)}.</b>`)
     : `Este mes van <b>${fmt(t.gasto)}</b> en gastos y <b>${fmt(t.ingreso)}</b> en ingresos.`;
-  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div><button class="btn ia-btn" data-ia>💬 Pregúntale a la app<span>¿En qué gastamos más? ¿Nos alcanza?</span></button>` + alertasHTML() + quickHTML() + `
+  v.innerHTML = `<div class="hero">${S.yo ? `Hola, ${esc(S.yo.nombre)} 👋<br>` : ''}${heroTxt}</div><button class="btn ia-btn" data-ia>💬 Pregúntale a la app<span>¿En qué gastamos más? ¿Nos alcanza?</span></button>` + alertasHTML() + preciosWebInicioHTML() + quickHTML() + `
   <button class="btn ver-mas" id="tdet">${S.detalle ? 'Ocultar detalle ▲' : 'Ver detalle del mes ▼'}</button>
   <div id="det" class="${S.detalle ? '' : 'hidden'}">
   <div class="grid" style="margin-bottom:12px">
@@ -528,11 +529,75 @@ function historial(pid, lidActual) {
   const prev = S.items.filter(x => x.producto_id === pid && x.lista_id !== lidActual).map(x => ({ ...x, f: byId(S.listas, x.lista_id)?.fecha || '' })).sort((a, b) => b.f.localeCompare(a.f));
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
+// ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada 3 días) ----------
+const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú' };
+const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
+// Mejor opción en internet. Si se conoce el tamaño, compara por precio por gramo/ml/unidad (evita comparar 500 g con 1 kg).
+function mejorWeb(p) {
+  const ws = (S.web || []).filter(w => w.producto_id === p.id && +w.precio);
+  if (!ws.length) return null;
+  const ref = ws.find(w => TIENDAS_WEB[w.tienda] === p.tienda && porUnidad(w));
+  const ub = ref?.unidad_base || ws.find(porUnidad)?.unidad_base;
+  const comp = ws.filter(w => porUnidad(w) && w.unidad_base === ub);
+  const pu = comp.length >= 2 || (ref && comp.length);
+  const s = pu ? [...comp].sort((a, b) => porUnidad(a) - porUnidad(b)) : [...ws].sort((a, b) => a.precio - b.precio);
+  return { mejor: s[0], todas: s, pu, ref };
+}
+function consumo() {
+  const r = {};
+  S.items.forEach(x => { const l = byId(S.listas, x.lista_id); if (!x.comprado && !l?.cerrada) return; const o = r[x.producto_id] ||= { veces: 0, cant: 0 }; o.veces++; o.cant += +x.cantidad || 1; });
+  return r;
+}
+function ahorroRecs() {
+  const c = consumo();
+  return S.productos.map(p => {
+    const m = mejorWeb(p); if (!m) return null;
+    const k = c[p.id] || { veces: 0, cant: 0 }, ref = +p.precio, b = m.mejor;
+    let ahorro = 0;
+    if (TIENDAS_WEB[b.tienda] !== p.tienda && ref) {
+      if (m.pu && m.ref) ahorro = Math.round((ref / +m.ref.cantidad - porUnidad(b)) * +m.ref.cantidad);   // por tamaño
+      else if (b.precio < ref && b.precio > ref * 0.5) ahorro = ref - b.precio;                          // misma presentación aprox.
+    }
+    ahorro = Math.max(0, ahorro);
+    return { p, m, veces: k.veces, cant: k.cant, ahorro };
+  }).filter(Boolean).sort((a, b) => b.veces - a.veces || b.ahorro - a.ahorro);
+}
+function cambiosWeb(dias = 4) {
+  const desde = Date.now() - dias * 864e5, mios = new Set(S.productos.map(p => p.id));
+  const cs = (S.web || []).filter(w => w.cambio_en && +w.precio_ant && new Date(w.cambio_en) >= desde && mios.has(w.producto_id));
+  return { bajaron: cs.filter(w => +w.precio < +w.precio_ant), subieron: cs.filter(w => +w.precio > +w.precio_ant) };
+}
+function preciosWebInicioHTML() {
+  const c = cambiosWeb(); if (!c.bajaron.length && !c.subieron.length) return '';
+  return `<div class="card" data-irbarato style="cursor:pointer"><b>🏷️ Precios en los supermercados</b><p class="small" style="margin:4px 0 0">${c.bajaron.length ? `<span class="pos">${c.bajaron.length} bajaron</span>` : ''}${c.bajaron.length && c.subieron.length ? ' · ' : ''}${c.subieron.length ? `<span class="neg">${c.subieron.length} subieron</span>` : ''}. Toca para ver dónde comprar barato →</p></div>`;
+}
+function dondeBaratoHTML() {
+  if (!(S.web || []).length) return `<div class="card"><h3>🏆 Dónde comprar barato</h3><p class="muted small">Todavía estoy buscando sus productos en D1, Jumbo, Olímpica y Supermú. Vuelve en un rato.</p></div>`;
+  const recs = ahorroRecs(), compran = recs.some(r => r.veces);
+  const base = (compran ? recs.filter(r => r.veces) : recs).filter(r => r.ahorro > 0);
+  const ruta = {}; base.forEach(r => (ruta[r.m.mejor.tienda] ||= []).push(r));
+  const tiendas = Object.entries(ruta).map(([t, rs]) => [t, rs, rs.reduce((s, r) => s + r.ahorro * Math.max(1, r.veces ? r.cant / r.veces : 1), 0)]).sort((a, b) => b[2] - a[2]);
+  const linea = r => `<div class="row between small" style="margin:4px 0"><span><b>${esc(r.p.nombre)}</b><br><span class="muted">${esc(r.m.mejor.nombre_web || '')}</span></span><span style="text-align:right"><b class="pos">${fmt(r.m.mejor.precio)}</b><br><span class="muted">ahorran ${fmt(r.ahorro)}${r.p.tienda ? ' vs ' + esc(r.p.tienda) : ''}</span></span></div>`;
+  const top = recs.filter(r => r.veces).slice(0, 10);
+  const c = cambiosWeb(7), ult = (S.web || []).reduce((m, w) => w.actualizado > m ? w.actualizado : m, '');
+  const cambio = w => { const p = byId(S.productos, w.producto_id); return `<div class="row between small"><span>${esc(p?.nombre || '')} · ${TIENDAS_WEB[w.tienda] || w.tienda}</span><span><s class="muted">${fmt(w.precio_ant)}</s> <b class="${+w.precio < +w.precio_ant ? 'pos' : 'neg'}">${fmt(w.precio)}</b></span></div>`; };
+  return `<div class="card"><h3>🏆 Dónde comprar barato</h3><p class="small muted" style="margin-top:-6px">${compran ? 'De lo que ustedes más compran,' : 'De sus productos,'} esto está más barato en estas tiendas. Así pueden armar la ruta del mercado.</p>
+    ${tiendas.length ? tiendas.map(([t, rs, ah]) => `<details class="ruta"><summary><b>${TIENDAS_WEB[t] || t}</b> · ${rs.length} producto${rs.length > 1 ? 's' : ''} · ahorran <b class="pos">${fmt(ah)}</b></summary>${rs.map(linea).join('')}</details>`).join('') : '<p class="muted small">Por ahora lo que compran ya está a buen precio donde lo compran. 👍</p>'}</div>
+  ${top.length ? `<div class="card"><h3>⭐ Lo que más compran</h3><div class="list">${top.map(r => `<div class="it"><div style="flex:1"><div class="t">${esc(r.p.nombre)}</div><div class="s">${r.veces} ${r.veces > 1 ? 'veces' : 'vez'} · más barato en <b>${TIENDAS_WEB[r.m.mejor.tienda]}</b> a ${fmt(r.m.mejor.precio)}</div></div></div>`).join('')}</div></div>` : ''}
+  ${c.bajaron.length + c.subieron.length ? `<div class="card"><h3>📉 Cambios de precio (última semana)</h3>${c.bajaron.map(cambio).join('')}${c.subieron.map(cambio).join('')}</div>` : ''}
+  <p class="small muted" style="margin:0 4px 12px">Precios de internet de D1, Jumbo, Olímpica y Supermú. Se revisan solos cada 3 días${ult ? ' · última vez ' + new Date(ult).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : ''}. Pueden variar un poco en la tienda física. <a href="#" id="pw-ya">Revisar ahora</a></p>`;
+}
+async function revisarPreciosYa(btn) {
+  btn.textContent = 'Revisando… (puede tardar un minuto)';
+  const { data, error } = await sb.functions.invoke('precios-web', { body: { modo: 'todo' } });
+  if (error || data?.error) { alert('No se pudo revisar ahora: ' + (data?.error || error.message)); }
+  await loadBase(); render();
+}
 const AYUDA_MERCADO = {
   elegir: 'Antes de salir: busca lo que necesitan y toca <b>+</b> para agregarlo a la lista.',
   lista: 'Lo que van a comprar y cuánto costaría. Puedes cambiar cantidades aquí.',
   tienda: 'En la tienda: marca ✓ cada cosa al echarla al carro. Si dudas de un precio, usa <b>¿Está barato?</b>. Al pagar, sube la foto de la factura.',
-  precios: 'Compara lo que cuesta el mismo producto en cada tienda que han visitado.',
+  precios: 'Dónde está más barato lo que ustedes compran: D1, Jumbo, Olímpica y Supermú (se revisa solo cada 3 días) y las tiendas que han visitado.',
 };
 function vMercado(v) {
   const L = lista();
@@ -629,8 +694,9 @@ function vMercado(v) {
     const multi = gruposComparables();
     const tiendaGasto = {};
     S.items.forEach(x => { const pr = byId(S.productos, x.producto_id), l = byId(S.listas, x.lista_id); if (pr && l?.cerrada) tiendaGasto[pr.tienda] = (tiendaGasto[pr.tienda] || 0) + x.cantidad * x.precio; });
-    mv.innerHTML = `<div class="card"><h3>Productos con varias opciones</h3>${multi.length ? multi.map(G => { const s = G.arr; return `<div style="margin:8px 0"><b>${esc(G.porB ? s[0].grupo || s[0].nombre.replace(new RegExp(RX_TAM.source, 'gi'), '').trim() : s[0].grupo || s[0].nombre)}</b>${G.porB ? ` <span class="small muted">· comparado por ${G.txt}</span>` : ''}${s.map((p, i) => `<div class="row between small"><span>${esc(p.nombre)} · ${esc(p.tienda)}</span><span class="${i ? 'neg' : 'pos'}">${fmt(p.precio)}${G.porB ? ` <span class="muted">(${fmt(G.val(p))}/${G.txt})</span>` : ''}</span></div>`).join('')}</div>`; }).join('') : '<p class="muted">Para comparar, pon el mismo texto en "Comparar con" en productos equivalentes de distintas tiendas.</p>'}</div>
+    mv.innerHTML = dondeBaratoHTML() + `<div class="card"><h3>Productos con varias opciones</h3>${multi.length ? multi.map(G => { const s = G.arr; return `<div style="margin:8px 0"><b>${esc(G.porB ? s[0].grupo || s[0].nombre.replace(new RegExp(RX_TAM.source, 'gi'), '').trim() : s[0].grupo || s[0].nombre)}</b>${G.porB ? ` <span class="small muted">· comparado por ${G.txt}</span>` : ''}${s.map((p, i) => `<div class="row between small"><span>${esc(p.nombre)} · ${esc(p.tienda)}</span><span class="${i ? 'neg' : 'pos'}">${fmt(p.precio)}${G.porB ? ` <span class="muted">(${fmt(G.val(p))}/${G.txt})</span>` : ''}</span></div>`).join('')}</div>`; }).join('') : '<p class="muted">Para comparar, pon el mismo texto en "Comparar con" en productos equivalentes de distintas tiendas.</p>'}</div>
     <div class="card"><h3>Gasto histórico por tienda (listas cerradas)</h3><div class="list">${Object.entries(tiendaGasto).sort((a, b) => b[1] - a[1]).map(([t, val]) => `<div class="it"><span>${esc(t)}</span><b>${fmt(val)}</b></div>`).join('') || '<p class="muted">Sin compras cerradas.</p>'}</div></div>`;
+    if ($('#pw-ya')) $('#pw-ya').onclick = e => { e.preventDefault(); revisarPreciosYa(e.target); };
   }
 
   mv.querySelectorAll('[data-q]').forEach(b => b.onclick = async e => {
@@ -918,6 +984,7 @@ S.chat = JSON.parse(localStorage.getItem('h-chat') || '[]');
 const IA_SUG = ['¿En qué gastamos más este mes?', '¿Nos alcanza para lo que falta del mes?', '¿Qué deuda pagamos primero?', '¿Dónde podemos recortar?', '¿Cuánto llevamos en mercado?', '¿Cuánto es el diezmo este mes?'];
 function bindIA(v) {
   v.querySelectorAll('[data-ia]').forEach(b => b.onclick = () => abrirIA());
+  v.querySelectorAll('[data-irbarato]').forEach(b => b.onclick = () => { S.tab = 'mercado'; S.mTab = 'precios'; localStorage.setItem('h-tab', S.tab); render(); scrollTo(0, 0); });
   v.querySelectorAll('[data-resumen]').forEach(b => b.onclick = () => abrirIA('resumen'));
 }
 async function abrirIA(modo) {
@@ -1024,6 +1091,7 @@ function contextoMercado() {
     const h = S.items.filter(x => x.producto_id === p.id && (x.comprado || lst(x.lista_id)?.cerrada)).map(x => `${lst(x.lista_id)?.fecha || '?'} ${tiendaDe(x)} ${n(x.precio)}`).sort().reverse().slice(0, 4);
     L.push(`${p.nombre} | ${p.categoria || ''} | ${p.tienda || '-'} | ${n(p.precio)} | ${p.unidad || ''}${h.length ? ' | ' + h.join(', ') : ''}`);
   });
+  const rw = ahorroRecs().slice(0, 40); if (rw.length) { L.push('\n## Precios en internet (D1, Jumbo, Olímpica, Supermú; revisados cada 3 días). Producto [veces comprado]: tienda precio (presentación)'); rw.forEach(r => L.push(`${r.p.nombre} [${r.veces}] (ellos pagan ${n(r.p.precio)} en ${r.p.tienda || '?'}): ` + r.m.todas.map(w => `${TIENDAS_WEB[w.tienda]} ${n(w.precio)} (${w.nombre_web})`).join(' < '))); }
   return L.join('\n');
 }
 

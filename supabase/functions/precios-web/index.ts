@@ -1,0 +1,203 @@
+// Comparador de precios: lee precios públicos de D1, Jumbo, Olímpica (VTEX) y Supermú (Shopify)
+// solo para los productos del catálogo del hogar. La IA (Claude Haiku 5.5) se usa una sola vez por producto para emparejar;
+// las revisiones siguientes son consulta directa. La corre pg_cron cada 3 días (cabecera x-cron-token) o un miembro desde la app.
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token",
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+type Tienda = { tipo: "vtex" | "shopify"; host: string; nombre: string };
+const TIENDAS: Record<string, Tienda> = {
+  d1: { tipo: "vtex", host: "https://www.d1.com.co", nombre: "D1" },
+  // Éxito y Carulla responden 403 (bloqueo anti-robots de Cloudflare) a consultas automáticas: no se usan.
+  jumbo: { tipo: "vtex", host: "https://www.jumbocolombia.com", nombre: "Jumbo" },
+  olimpica: { tipo: "vtex", host: "https://www.olimpica.com", nombre: "Olímpica" },
+  supermu: { tipo: "shopify", host: "https://supermu.com", nombre: "Supermú" },
+};
+const UA = { "User-Agent": "Mozilla/5.0 (compatible; hogar-app comparador familiar)", Accept: "application/json" };
+type Cand = { ref: string; nombre: string; precio: number; url: string };
+
+async function getJSON(url: string) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+  try { const r = await fetch(url, { headers: UA, signal: ctl.signal }); if (!r.ok) return null; return await r.json(); }
+  catch { return null; } finally { clearTimeout(t); }
+}
+const vtexCand = (h: string, p: any): Cand | null => {
+  const it = p?.items?.[0], of = it?.sellers?.[0]?.commertialOffer;
+  if (!of || !(of.Price > 0)) return null;
+  return { ref: String(p.productId), nombre: p.productName, precio: Math.round(of.Price), url: p.link || `${h}/${p.linkText}/p` };
+};
+
+async function buscar(t: Tienda, q: string): Promise<Cand[]> {
+  if (t.tipo === "vtex") {
+    const d = await getJSON(`${t.host}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(q)}&_from=0&_to=9`);
+    return (Array.isArray(d) ? d : []).map((p) => vtexCand(t.host, p)).filter(Boolean) as Cand[];
+  }
+  const d = await getJSON(`${t.host}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=10`);
+  return (d?.resources?.results?.products || []).filter((p: any) => p.available !== false)
+    .map((p: any) => ({ ref: p.handle, nombre: p.title, precio: Math.round(Number(p.price)), url: `${t.host}/products/${p.handle}` }))
+    .filter((c: Cand) => c.precio > 0);
+}
+
+// Precios actuales por ref
+async function precios(t: Tienda, refs: string[]): Promise<Record<string, Cand>> {
+  const out: Record<string, Cand> = {};
+  if (t.tipo === "vtex") {
+    for (let i = 0; i < refs.length; i += 40) {
+      const qs = refs.slice(i, i + 40).map((r) => `fq=productId:${encodeURIComponent(r)}`).join("&");
+      const d = await getJSON(`${t.host}/api/catalog_system/pub/products/search?${qs}&_from=0&_to=49`);
+      (Array.isArray(d) ? d : []).forEach((p) => { const c = vtexCand(t.host, p); if (c) out[c.ref] = c; });
+    }
+    // Si la consulta agrupada no trajo alguno, se pide solo
+    const falt = refs.filter((r) => !out[r]);
+    await pool(falt, 6, async (r) => { const d = await getJSON(`${t.host}/api/catalog_system/pub/products/search?fq=productId:${encodeURIComponent(r)}`); const c = Array.isArray(d) && vtexCand(t.host, d[0]); if (c) out[r] = c; });
+  } else {
+    await pool(refs, 6, async (h) => {
+      const d = await getJSON(`${t.host}/products/${encodeURIComponent(h)}.json`);
+      const v = d?.product?.variants?.[0];
+      if (v && Number(v.price) > 0) out[h] = { ref: h, nombre: d.product.title, precio: Math.round(Number(v.price)), url: `${t.host}/products/${h}` };
+    });
+  }
+  return out;
+}
+async function pool<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
+  let i = 0; await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) await f(xs[i++]); }));
+}
+const norm = (s: unknown) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+const limpiar = (s: string) => s.replace(/\(.*?\)/g, " ").replace(/\bx\s*\d+\b/gi, " ").replace(/\s+/g, " ").trim();
+
+const SCHEMA = {
+  type: "object",
+  properties: {
+    elecciones: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          tienda: { type: "string" },
+          indice: { type: "integer", description: "índice del candidato elegido, o -1 si ninguno sirve" },
+          cantidad: { type: "number", description: "tamaño del producto elegido en la unidad base (ej. 1000 para 1 kg, 500 para 500 ml, 6 para x6); 0 si no se sabe" },
+          unidad_base: { type: "string", enum: ["g", "ml", "und"] },
+        },
+        required: ["id", "tienda", "indice", "cantidad", "unidad_base"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["elecciones"],
+  additionalProperties: false,
+};
+
+async function emparejar(adm: any, apiKey: string, limite: number) {
+  const { data: prods } = await adm.from("productos").select("id,nombre,precio,unidad,categoria,tienda");
+  const { data: hechos } = await adm.from("precios_web").select("producto_id,tienda");
+  const tiene = new Set((hechos || []).map((h: any) => h.producto_id + "|" + h.tienda));
+  const pend = (prods || []).filter((p: any) => Object.keys(TIENDAS).some((t) => !tiene.has(p.id + "|" + t))).slice(0, limite);
+  if (!pend.length) return { emparejados: 0, pendientes: 0 };
+
+  // Candidatos por producto y tienda
+  const cands: Record<string, Record<string, Cand[]>> = {};
+  await pool(pend, 3, async (p: any) => {
+    cands[p.id] = {};
+    await Promise.all(Object.entries(TIENDAS).filter(([k]) => !tiene.has(p.id + "|" + k)).map(async ([k, t]) => { cands[p.id][k] = await buscar(t, limpiar(p.nombre)); }));
+  });
+
+  const client = new Anthropic({ apiKey });
+  const filas: any[] = [];
+  let debug = "";
+  for (let i = 0; i < pend.length; i += 4) {
+    const lote = pend.slice(i, i + 4);
+    const desc = lote.map((p: any) => ({
+      id: p.id, producto: p.nombre, categoria: p.categoria, precio_que_pagan: +p.precio || null, unidad: p.unidad || "", donde_lo_compran: p.tienda || "",
+      candidatos: Object.fromEntries(Object.entries(cands[p.id] || {}).map(([k, arr]) => [k, arr.map((c, j) => `${j}: ${c.nombre} — $${c.precio}`)])),
+    }));
+    const r = await client.messages.create({
+      model: "claude-haiku-5-5",
+      max_tokens: 16000,
+      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+      messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta), pon indice -1. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados.\n${JSON.stringify(desc)}` }],
+    } as any);
+    const txt = (r.content.find((b: any) => b.type === "text") as any)?.text || "{}";
+    let el: any[] = []; try { el = JSON.parse(txt).elecciones || []; } catch { /* lote sin respuesta */ }
+    if (!debug) debug = `${r.stop_reason} ${txt.slice(0, 400)}`;
+    for (const p of lote) for (const k of Object.keys(cands[p.id] || {})) {
+      const e = el.find((x) => String(x.id) === String(p.id) && norm(x.tienda) === k);
+      const c = e && e.indice >= 0 ? cands[p.id][k][e.indice] : null;
+      filas.push(c
+        ? { producto_id: p.id, tienda: k, ref: c.ref, nombre_web: c.nombre, url: c.url, cantidad: e.cantidad || null, unidad_base: e.unidad_base, precio: c.precio, actualizado: new Date().toISOString() }
+        : { producto_id: p.id, tienda: k, ref: null, nombre_web: null, url: null, cantidad: null, unidad_base: null, precio: null, actualizado: new Date().toISOString() });
+    }
+  }
+  if (filas.length) {
+    await adm.from("precios_web").upsert(filas);
+    const h = filas.filter((f) => f.precio).map((f) => ({ producto_id: f.producto_id, tienda: f.tienda, precio: f.precio }));
+    if (h.length) await adm.from("precios_web_hist").insert(h);
+  }
+  const quedan = (prods || []).length - pend.length - (prods || []).filter((p: any) => Object.keys(TIENDAS).every((t) => tiene.has(p.id + "|" + t))).length;
+  return { emparejados: pend.length, encontrados: filas.filter((f) => f.ref).length, pendientes: Math.max(0, quedan), debug };
+}
+
+async function actualizar(adm: any) {
+  const { data: filas } = await adm.from("precios_web").select("*").not("ref", "is", null);
+  let subieron = 0, bajaron = 0, iguales = 0, sinDato = 0;
+  const now = new Date().toISOString();
+  for (const [k, t] of Object.entries(TIENDAS)) {
+    const mias = (filas || []).filter((f: any) => f.tienda === k);
+    if (!mias.length) continue;
+    const act = await precios(t, [...new Set(mias.map((f: any) => f.ref))] as string[]);
+    const upd: any[] = [], hist: any[] = [];
+    for (const f of mias) {
+      const c = act[f.ref];
+      if (!c) { sinDato++; continue; }
+      if (+f.precio !== c.precio) {
+        if (+f.precio) (c.precio > +f.precio ? subieron++ : bajaron++);
+        upd.push({ ...f, precio_ant: f.precio, precio: c.precio, cambio_en: now, actualizado: now });
+        hist.push({ producto_id: f.producto_id, tienda: k, precio: c.precio });
+      } else { iguales++; upd.push({ ...f, actualizado: now }); }
+    }
+    if (upd.length) await adm.from("precios_web").upsert(upd);
+    if (hist.length) await adm.from("precios_web_hist").insert(hist);
+  }
+  return { subieron, bajaron, iguales, sinDato };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const adm = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const cfg = async (c: string) => (await adm.from("config_privada").select("valor").eq("clave", c).maybeSingle()).data?.valor;
+    const token = req.headers.get("x-cron-token");
+    let ok = !!token && token === (await cfg("CRON_TOKEN"));
+    if (!ok) {
+      const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
+      ok = !!(await sb.rpc("es_miembro")).data;
+    }
+    if (!ok) return json({ error: "Sin acceso" }, 403);
+
+    const body = await req.json().catch(() => ({}));
+    const { modo = "todo", limite = 12 } = body;
+    const res: any = {};
+    if (modo === "emparejar" || modo === "todo") {
+      const apiKey = Deno.env.get("ANTHROPIC_API_KEY") || (await cfg("ANTHROPIC_API_KEY"));
+      if (apiKey) res.emparejar = await emparejar(adm, apiKey, Math.min(+limite || 12, 24));
+    }
+    if (modo === "actualizar" || modo === "todo") res.actualizar = await actualizar(adm);
+    if (modo === "probar") {
+      const q = body.q || "arroz";
+      for (const [k, t] of Object.entries(TIENDAS)) {
+        const c = (await buscar(t, q)).slice(0, 3);
+        if (c.length || t.tipo !== "vtex") { res[k] = c; continue; }
+        const r = await fetch(`${t.host}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(q)}&_from=0&_to=1`, { headers: UA }).catch((e) => e);
+        res[k] = r instanceof Response ? `HTTP ${r.status} ${(await r.text()).slice(0, 120)}` : String(r);
+      }
+    }
+    return json(res);
+  } catch (e) {
+    return json({ error: String((e as Error)?.message || e) }, 500);
+  }
+});
