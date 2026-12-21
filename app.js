@@ -71,7 +71,7 @@ async function loadBase() {
   ]);
   S.items = await q(sb.from('lista_items').select('*'));
   const hoyW = new Date().toISOString().slice(0, 10);
-  S.web = ((await sb.from('precios_web').select('*').not('precio', 'is', null)).data || []).filter(w => !w.vence || w.vence >= hoyW);
+  S.web = ((await sb.from('precios_web').select('*').not('precio', 'is', null)).data || []).filter(w => (!w.vence || w.vence >= hoyW) && !esCarne(w.nombre_web));
   if (!S.listaId || !byId(S.listas, S.listaId)) S.listaId = S.listas[0]?.id;
   S.yo = S.personas.find(p => p.nombre === S.yoNombre) || null;
   if (S.movs) calcDiezmo();
@@ -530,6 +530,8 @@ function historial(pid, lidActual) {
   const prev = S.items.filter(x => x.producto_id === pid && x.lista_id !== lidActual).map(x => ({ ...x, f: byId(S.listas, x.lista_id)?.fecha || '' })).sort((a, b) => b.f.localeCompare(a.f));
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
+// Son vegetarianos: nunca mostrar precios de productos con carne (salvo versiones veganas/de soya/gluten)
+const esCarne = n => /(\bpollo|\bres\b|cerdo|salchich|jam[oó]n|tocineta|chorizo|morcilla|\bcarne|at[uú]n|pescado|tilapia|camar[oó]n|costilla|pechuga|mortadela|salami|longaniza)/i.test(n || '') && !/(vegan|vegetal|vegetarian|soya|gluten|garbanzo|plant)/i.test(n || '');
 // ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada mañana) ----------
 const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú', exito: 'Éxito', carulla: 'Carulla', mayorista: 'Mayorista' }; // Éxito y Carulla: precio según resultados de Google (Serper). Mayorista: boletín oficial semanal (DANE SIPSA), precio al por mayor
 const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
@@ -1077,7 +1079,7 @@ function contextoIA() {
 }
 // Mercado para el asistente: compras por tienda, precios por producto y tienda, comparables e historial de precios pagados.
 function contextoMercado() {
-  const L = [], n = x => Math.round(+x || 0), lst = id => byId(S.listas, id);
+  const L = ['IMPORTANTE: la familia es VEGETARIANA (come huevo, nada de carne de res, cerdo, pollo, pescado ni embutidos de carne). Nunca recomiendes productos con carne; si un precio o comparación es de un producto con carne, ignóralo.'], n = x => Math.round(+x || 0), lst = id => byId(S.listas, id);
   const tiendaDe = x => lst(x.lista_id)?.tienda || byId(S.productos, x.producto_id)?.tienda || 'sin tienda';
   const compras = S.items.filter(x => x.comprado || lst(x.lista_id)?.cerrada);
   L.push('\n## Mercado: compras por lista (fecha | lista | tienda | total comprado | presupuesto)');

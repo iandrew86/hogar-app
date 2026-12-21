@@ -70,6 +70,8 @@ async function pool<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
 const norm = (s: unknown) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 const limpiar = (s: string) => s.replace(/\(.*?\)/g, " ").replace(/\bx\s*\d+\b/gi, " ").replace(/\s+/g, " ").trim();
 
+// La familia es vegetariana: come huevo y lácteos, pero nada de carne (res, cerdo, pollo, pescado, embutidos de carne).
+const VEG = "IMPORTANTE: la familia es VEGETARIANA (come huevo; nada de carne de res, cerdo, pollo, pescado ni mariscos). Nunca elijas un producto con carne o embutido de carne. Si el producto es salchicha, chorizo, jamón, tocineta, morcilla, carne, pollo desmechado o similar, solo sirve la versión vegetariana/vegana (de soya, gluten, garbanzo, plantas); si no hay, indice -1.";
 const SCHEMA = {
   type: "object",
   properties: {
@@ -120,7 +122,7 @@ async function emparejar(adm: any, apiKey: string, limite: number) {
       model: "claude-haiku-5-5",
       max_tokens: 16000,
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-      messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta), pon indice -1. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados.\n${JSON.stringify(desc)}` }],
+      messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta), pon indice -1. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados. ${VEG}\n${JSON.stringify(desc)}` }],
     } as any);
     const txt = (r.content.find((b: any) => b.type === "text") as any)?.text || "{}";
     let el: any[] = []; try { el = JSON.parse(txt).elecciones || []; } catch { /* lote sin respuesta */ }
@@ -204,7 +206,7 @@ async function google(adm: any, apiKey: string, serper: string, limite: number) 
     const r = await client.messages.create({
       model: "claude-haiku-5-5", max_tokens: 16000,
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA_G } },
-      messages: [{ role: "user", content: `Resultados de Google de las tiendas Éxito y Carulla (Colombia). Para cada producto y tienda elige el resultado que sea ESE MISMO producto en una presentación parecida a la que compran y que muestre precio en el texto. Si hay precio tachado y precio con descuento, usa el de descuento (ignora precios solo con tarjeta) y marca oferta. Si ninguno sirve o no hay precio, indice -1. Da el tamaño en unidad base (g, ml o und).\n${JSON.stringify(desc)}` }],
+      messages: [{ role: "user", content: `Resultados de Google de las tiendas Éxito y Carulla (Colombia). Para cada producto y tienda elige el resultado que sea ESE MISMO producto en una presentación parecida a la que compran y que muestre precio en el texto. Si hay precio tachado y precio con descuento, usa el de descuento (ignora precios solo con tarjeta) y marca oferta. Si ninguno sirve o no hay precio, indice -1. Da el tamaño en unidad base (g, ml o und). ${VEG}\n${JSON.stringify(desc)}` }],
     } as any);
     const txt = (r.content.find((b: any) => b.type === "text") as any)?.text || "{}";
     let el: any[] = []; try { el = JSON.parse(txt).elecciones || []; } catch { /* sin respuesta */ }
