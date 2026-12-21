@@ -119,3 +119,8 @@ nav button.dot{position:relative}nav button.dot::after{content:'';position:absol
 .col .small{font-size:11px;white-space:nowrap}
 .pila{height:110px;width:100%;display:flex;align-items:flex-end;justify-content:center}.pila>div{width:70%;max-width:34px;border-radius:6px 6px 0 0;min-height:2px}
 nav button{white-space:normal!important;line-height:1.15}
+nav{gap:2px;padding-left:4px;padding-right:4px}
+nav button{display:flex!important;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;padding:7px 1px 8px!important;font-size:10.5px!important;line-height:1.1;letter-spacing:-.1px;overflow:hidden}
+nav button .ni{font-size:19px;line-height:1}
+nav button.dot::after{top:4px;right:calc(50% - 16px)}
+nav{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)!important}
