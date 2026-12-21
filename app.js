@@ -531,7 +531,7 @@ function historial(pid, lidActual) {
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
 // ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú; se revisan solos cada mañana) ----------
-const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú', exito: 'Éxito', carulla: 'Carulla', mayorista: 'Mayorista' }; // Éxito y Carulla: ofertas de sus correos. Mayorista: boletín oficial semanal (DANE SIPSA), precio al por mayor
+const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú', exito: 'Éxito', carulla: 'Carulla', mayorista: 'Mayorista' }; // Éxito y Carulla: precio según resultados de Google (Serper). Mayorista: boletín oficial semanal (DANE SIPSA), precio al por mayor
 const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
 // Mejor opción en internet. Si se conoce el tamaño, compara por precio por gramo/ml/unidad (evita comparar 500 g con 1 kg).
 function mejorWeb(p) {
@@ -586,7 +586,7 @@ function dondeBaratoHTML() {
     ${tiendas.length ? tiendas.map(([t, rs, ah]) => `<details class="ruta"><summary><b>${TIENDAS_WEB[t] || t}</b> · ${rs.length} producto${rs.length > 1 ? 's' : ''} · ahorran <b class="pos">${fmt(ah)}</b></summary>${rs.map(linea).join('')}</details>`).join('') : '<p class="muted small">Por ahora lo que compran ya está a buen precio donde lo compran. 👍</p>'}</div>
   ${top.length ? `<div class="card"><h3>⭐ Lo que más compran</h3><div class="list">${top.map(r => `<div class="it"><div style="flex:1"><div class="t">${esc(r.p.nombre)}</div><div class="s">${r.veces} ${r.veces > 1 ? 'veces' : 'vez'} · más barato en <b>${TIENDAS_WEB[r.m.mejor.tienda]}</b> a ${fmt(r.m.mejor.precio)}</div></div></div>`).join('')}</div></div>` : ''}
   ${c.bajaron.length + c.subieron.length ? `<div class="card"><h3>📉 Cambios de precio (última semana)</h3>${c.bajaron.map(cambio).join('')}${c.subieron.map(cambio).join('')}</div>` : ''}
-  <p class="small muted" style="margin:0 4px 12px">Precios de internet de D1, Jumbo, Olímpica y Supermú, , ofertas de Éxito y Carulla que llegan al correo y precio de referencia de la Mayorista (boletín oficial, cada lunes). Se revisan solos cada mañana a las 6${ult ? ' · última vez ' + new Date(ult).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : ''}. Pueden variar un poco en la tienda física. <a href="#" id="pw-ya">Revisar ahora</a></p>`;
+  <p class="small muted" style="margin:0 4px 12px">Precios de internet de D1, Jumbo, Olímpica y Supermú, , Éxito y Carulla según Google (sus 30 productos más comprados) y precio de referencia de la Mayorista (boletín oficial, cada lunes). Se revisan solos cada mañana a las 6${ult ? ' · última vez ' + new Date(ult).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : ''}. Pueden variar un poco en la tienda física. <a href="#" id="pw-ya">Revisar ahora</a></p>`;
 }
 async function revisarPreciosYa(btn) {
   btn.textContent = 'Revisando… (puede tardar un minuto)';
