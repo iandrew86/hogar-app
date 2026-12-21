@@ -13,11 +13,12 @@ const SCHEMA = {
   properties: {
     nombre: { type: ["string", "null"], description: "Nombre claro del producto con marca y tamaño, ej. 'Arroz Diana 1 kg'; null si no se lee" },
     precio: { type: ["number", "null"], description: "Precio de venta en pesos (si hay precio con descuento, ese); null si no se lee" },
-    unidad: { type: "string", description: "und, kg, lb, g, l, ml o paquete" },
+    unidad: { type: "string", description: "und, kg, lb, g, l, ml, docena, paquete, bolsa, caja, six-pack o atado" },
+    tamano: { type: ["string", "null"], description: "Tamaño o contenido del empaque, ej. '500 g', '1 L', '30 und'; null si no aplica" },
     categoria: { type: "string", enum: ["Frutas y verduras", "Despensa", "Proteínas vegetales", "Panes sin gluten", "Panadería y preparados", "Enlatados y salsas", "Congelados", "Snacks y dulces", "Lácteos", "Carnes", "Aseo personal", "Aseo hogar", "Desechables"] },
     iguales: { type: "array", items: { type: "string" }, description: "Nombres EXACTOS de la lista del catálogo que son el mismo producto (o equivalente de otra marca con el mismo tamaño)" },
   },
-  required: ["nombre", "precio", "unidad", "categoria", "iguales"],
+  required: ["nombre", "precio", "unidad", "tamano", "categoria", "iguales"],
   additionalProperties: false,
 };
 
