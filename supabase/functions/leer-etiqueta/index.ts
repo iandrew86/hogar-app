@@ -22,6 +22,14 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+// Fotos de la galería: una estantería puede traer varias etiquetas.
+const SCHEMA_VARIOS = {
+  type: "object",
+  properties: { productos: { type: "array", items: SCHEMA, description: "Uno por cada producto con precio legible; vacío si no hay ninguno" } },
+  required: ["productos"],
+  additionalProperties: false,
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -37,27 +45,31 @@ Deno.serve(async (req) => {
     }
     if (!apiKey) return json({ error: "Falta la clave de Claude en Supabase" }, 500);
 
-    const { imagen, tipo, productos = [] } = await req.json();
+    const { imagen, tipo, productos = [], varios = false } = await req.json();
     if (!imagen) return json({ error: "No llegó la foto" }, 400);
 
     const client = new Anthropic({ apiKey });
     const r = await client.messages.create({
       model: "claude-haiku-5-5",
-      max_tokens: 2000,
-      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+      max_tokens: varios ? 8000 : 2000,
+      output_config: { effort: "low", format: { type: "json_schema", schema: varios ? SCHEMA_VARIOS : SCHEMA } },
       messages: [{
         role: "user",
         content: [
           { type: "image", source: { type: "base64", media_type: tipo || "image/jpeg", data: imagen } },
           {
             type: "text",
-            text: `Foto de una etiqueta de precio (o del empaque con su precio) en un supermercado de Colombia. Pesos sin decimales; el punto separa miles.
+            text: varios
+              ? `Foto de una estantería o de etiquetas de precio en una tienda de Colombia. Pesos sin decimales; el punto separa miles.
+Devuelve cada producto cuyo nombre y precio se lean con claridad, uniendo cada etiqueta con su producto. No inventes: omite los que no se alcancen a leer y no repitas productos. Luego busca en este catálogo los que sean el mismo producto y tamaño: ${JSON.stringify(productos).slice(0, 12000)}`
+              : `Foto de una etiqueta de precio (o del empaque con su precio) en un supermercado de Colombia. Pesos sin decimales; el punto separa miles.
 Lee el producto y su precio de venta. Luego busca en este catálogo los que sean el mismo producto y tamaño: ${JSON.stringify(productos).slice(0, 12000)}`,
           },
         ],
       }],
     } as any);
     if (r.stop_reason === "refusal") return json({ error: "No se pudo leer la etiqueta" }, 422);
+    if (r.stop_reason === "max_tokens") return json({ error: "La foto tiene demasiados productos; prueba con una más cerca" }, 422);
     const txt = r.content.find((b: any) => b.type === "text") as any;
     return json(JSON.parse(txt.text));
   } catch (e) {
