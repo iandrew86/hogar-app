@@ -25,9 +25,16 @@ const S = {
 };
 
 function toast(msg, undo) {
-  const t = $('#toast'); t.innerHTML = esc(msg) + (undo ? ' <button class="btn sm" id="t-undo" style="margin-left:8px">Deshacer</button>' : '');
+  // Con una ventana abierta, el aviso va dentro de ella: si no, queda tapado y no se ve.
+  const t = $('#toast'), casa = $('#dlg').open ? $('#dlg') : document.body; if (t.parentNode !== casa) casa.appendChild(t);
+  t.innerHTML = esc(msg) + (undo ? ' <button class="btn sm" id="t-undo" style="margin-left:8px">Deshacer</button>' : '');
   t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), undo ? 6000 : 2600);
   if (undo) $('#t-undo').onclick = async () => { t.classList.add('hidden'); await undo(); };
+}
+// Avisa qué falta y lleva al campo, marcado en rojo hasta que lo llenen.
+function falta(sel, msg) {
+  const c = $(sel); c.classList.add('falta'); c.addEventListener('input', () => c.classList.remove('falta'), { once: true });
+  c.scrollIntoView({ block: 'center' }); toast(msg);
 }
 async function q(p) { const { data, error } = await p; if (error) { toast('Error: ' + error.message); throw error; } return data; }
 const byId = (arr, id) => arr.find(x => x.id == id);
@@ -734,7 +741,9 @@ function cerrarCompra(L, total) {
   $('#cc-ok').onclick = async () => {
     const valor = Number($('#cc-v').value.replace(/[^\d]/g, '')), cuenta = +$('#cc-c').value;
     const donde = $('#cc-d').value.trim();
-    if (!valor || !cuenta || !donde) return toast('Falta el total, la cuenta o dónde compraron');
+    if (!valor) return falta('#cc-v', 'Falta el total pagado');
+    if (!cuenta) return falta('#cc-c', 'Elige con qué cuenta pagaron');
+    if (!donde) return falta('#cc-d', 'Escribe dónde compraron');
     const [mov] = await q(sb.from('movimientos').insert({ tipo: 'gasto', valor, fecha: $('#cc-f').value, cuenta_id: cuenta, persona_id: byId(S.cuentas, cuenta)?.persona_id, categoria_id: cat?.id, descripcion: 'Mercado: ' + donde, lista_id: L.id }).select());
     await q(sb.from('listas').update({ cerrada: true, movimiento_id: mov.id, tienda: donde }).eq('id', L.id));
     await asegurarTienda(donde);
@@ -792,8 +801,9 @@ function revisarFactura(L, d) {
   const guardar = async () => {
     leer();
     const tienda = $('#rf-t').value.trim(), cuenta = +$('#rf-c').value, valor = Number($('#rf-v').value.replace(/[^\d]/g, '')), fecha = $('#rf-f').value;
-    if (!tienda) return toast('Escribe dónde compraron');
-    if (!cuenta || !valor) return toast('Falta el total o la cuenta');
+    if (!tienda) return falta('#rf-t', 'Escribe dónde compraron');
+    if (!cuenta) return falta('#rf-c', 'Elige con qué cuenta pagaron');
+    if (!valor) return falta('#rf-v', 'Falta el total pagado');
     $('#rf-ok').disabled = true;
     try {
       await asegurarTienda(tienda);
@@ -815,7 +825,7 @@ function revisarFactura(L, d) {
       await q(sb.from('listas').update({ cerrada: true, movimiento_id: mov.id, tienda }).eq('id', lista.id));
       S.listaId = lista.id; localStorage.setItem('h-lista', lista.id);
       $('#dlg').close(); toast('Compra guardada: precios actualizados y gasto registrado'); await loadBase(); await loadMes(); render();
-    } catch (e) { $('#rf-ok').disabled = false; }
+    } catch (e) { $('#rf-ok').disabled = false; toast('No se pudo guardar: ' + e.message); }
   };
   pintar(); $('#dlg').showModal();
 }

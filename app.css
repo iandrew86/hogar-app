@@ -142,3 +142,5 @@ nav{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)!important}
 .ruta{border-top:1px solid var(--line);padding:8px 0}.ruta summary{cursor:pointer;list-style:none}.ruta summary::before{content:'▸ ';color:var(--muted)}.ruta[open] summary::before{content:'▾ '}
 .fg-it{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line)}.fg-it img{width:76px;height:100px;object-fit:cover;border-radius:10px;display:block}
 .fg-c{flex:1;min-width:0;display:grid;gap:6px}.fg-c input{margin:0;min-width:0}.fg-c .btn{flex:none}
+
+.falta{border:2px solid #c0392b;background:#fdf0ee}
