@@ -140,3 +140,5 @@ nav{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)!important}
 .ayuda{background:#f3effb;border-radius:10px;padding:8px 12px;margin:0 0 10px;font-size:14px;line-height:1.4;color:var(--ink)}
 .tabs2 button{font-size:14px;padding:10px 8px}
 .ruta{border-top:1px solid var(--line);padding:8px 0}.ruta summary{cursor:pointer;list-style:none}.ruta summary::before{content:'▸ ';color:var(--muted)}.ruta[open] summary::before{content:'▾ '}
+
+.falta{border:2px solid #c0392b;background:#fdf0ee}
