@@ -531,7 +531,7 @@ function historial(pid, lidActual) {
   return prev[0] ? { ultimo: prev[0], veces: prev.length } : null;
 }
 // Son vegetarianos: nunca mostrar precios de productos con carne (salvo versiones veganas/de soya/gluten)
-const esCarne = n => /(\bpollo|\bres\b|cerdo|salchich|jam[oó]n|tocineta|chorizo|morcilla|\bcarne|at[uú]n|pescado|tilapia|camar[oó]n|costilla|pechuga|mortadela|salami|longaniza)/i.test(n || '') && !/(vegan|vegetal|vegetarian|soya|gluten|garbanzo|plant)/i.test(n || '');
+const esCarne = n => /(practicarne|menudencia|\bpollo|\bres\b|cerdo|salchich|jam[oó]n|tocineta|chorizo|morcilla|\bcarne|at[uú]n|pescado|tilapia|camar[oó]n|costilla|pechuga|mortadela|salami|longaniza)/i.test(n || '') && !/(vegan|vegetal|vegetarian|soya|gluten|garbanzo|plant)/i.test(n || '');
 // ---------- Comparador de precios en internet (D1, Jumbo, Olímpica, Supermú, Mundo Huevo; se revisan solos cada 3 días) ----------
 const TIENDAS_WEB = { d1: 'D1', jumbo: 'Jumbo', olimpica: 'Olímpica', supermu: 'Supermú', mundohuevo: 'Mundo Huevo', exito: 'Éxito', carulla: 'Carulla', mayorista: 'Mayorista' }; // Éxito y Carulla: precio según resultados de Google (Serper). Mayorista: boletín oficial semanal (DANE SIPSA), precio al por mayor
 const porUnidad = w => +w.cantidad ? +w.precio / +w.cantidad : null;
