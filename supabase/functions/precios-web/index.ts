@@ -45,6 +45,8 @@ async function buscar(t: Tienda, q: string): Promise<Cand[]> {
   for (const x of intentos) {
     const d = await getJSON(`${t.host}/search/suggest.json?q=${encodeURIComponent(x)}&resources[type]=product&resources[limit]=10`);
     prods = (d?.resources?.results?.products || []).filter((p: any) => p.available !== false);
+    // Descarta parecidos por letras ("lechuga" y "lechera"): el nombre debe compartir al menos una palabra con lo buscado
+    prods = prods.filter((p: any) => raices(p.title).some((w) => raices(sinTam).includes(w)));
     if (prods.length) break;
   }
   return prods
@@ -77,9 +79,14 @@ async function pool<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
   let i = 0; await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) await f(xs[i++]); }));
 }
 const norm = (s: unknown) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+const raices = (s: string) => s.split(/[^\p{L}\p{N}]+/u).map(norm).filter((w) => w.length > 2 && !["con", "sin", "para", "del", "por", "las", "los", "und", "unds"].includes(w)).map((w) => w.slice(0, 5));
 const limpiar = (s: string) => s.replace(/\(.*?\)/g, " ").replace(/\bx\s*\d+\b/gi, " ").replace(/\s+/g, " ").trim();
 
 // La familia es vegetariana: come huevo y lácteos, pero nada de carne (res, cerdo, pollo, pescado, embutidos de carne).
+const esCarne = (n: string) => {
+  const s = n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return /(practicarne|menudencia|\bpollo|\bres\b|cerdo|salchich|jamon|tocineta|chorizo|morcilla|\bcarne|atun|pescado|tilapia|camaron|costilla|pechuga|mortadela|salami|longaniza)/.test(s) && !/(vegan|vegetal|vegetarian|soya|gluten|garbanzo|plant)/.test(s);
+};
 const VEG = "IMPORTANTE: la familia es VEGETARIANA (come huevo; nada de carne de res, cerdo, pollo, pescado ni mariscos). Nunca elijas un producto con carne o embutido de carne. Si el producto es salchicha, chorizo, jamón, tocineta, morcilla, carne, pollo desmechado o similar, solo sirve la versión vegetariana/vegana (de soya, gluten, garbanzo, plantas); si no hay, indice -1.";
 const SCHEMA = {
   type: "object",
@@ -106,8 +113,14 @@ const SCHEMA = {
 
 async function emparejar(adm: any, apiKey: string, limite: number) {
   const { data: prods } = await adm.from("productos").select("id,nombre,precio,unidad,categoria,tienda");
-  const { data: hechos } = await adm.from("precios_web").select("producto_id,tienda");
-  const tiene = new Set((hechos || []).map((h: any) => h.producto_id + "|" + h.tienda));
+  const hechos: any[] = []; // por páginas: la API devuelve máximo 1000 filas
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await adm.from("precios_web").select("producto_id,tienda").order("producto_id").order("tienda").range(i, i + 999);
+    if (error) throw error;
+    hechos.push(...data);
+    if (data.length < 1000) break;
+  }
+  const tiene = new Set(hechos.map((h: any) => h.producto_id + "|" + h.tienda));
   const pend = (prods || []).filter((p: any) => Object.keys(TIENDAS).some((t) => !tiene.has(p.id + "|" + t))).slice(0, limite);
   if (!pend.length) return { emparejados: 0, pendientes: 0 };
 
@@ -115,7 +128,7 @@ async function emparejar(adm: any, apiKey: string, limite: number) {
   const cands: Record<string, Record<string, Cand[]>> = {};
   await pool(pend, 3, async (p: any) => {
     cands[p.id] = {};
-    await Promise.all(Object.entries(TIENDAS).filter(([k]) => !tiene.has(p.id + "|" + k)).map(async ([k, t]) => { cands[p.id][k] = await buscar(t, limpiar(p.nombre)); }));
+    await Promise.all(Object.entries(TIENDAS).filter(([k]) => !tiene.has(p.id + "|" + k)).map(async ([k, t]) => { cands[p.id][k] = (await buscar(t, limpiar(p.nombre))).filter((c) => !esCarne(c.nombre)); }));
   });
 
   const client = new Anthropic({ apiKey });
@@ -131,7 +144,7 @@ async function emparejar(adm: any, apiKey: string, limite: number) {
       model: "claude-haiku-5-5",
       max_tokens: 16000,
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-      messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta), pon indice -1. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados. ${VEG}\n${JSON.stringify(desc)}` }],
+      messages: [{ role: "user", content: `Un hogar en Medellín compara precios de su mercado en supermercados de Colombia. Para cada producto y cada tienda, elige el candidato que sea ESE MISMO producto (cualquier marca vale si no dicen marca), en la presentación más parecida a la que suelen comprar (guíate por el precio que pagan y la unidad). Si ningún candidato es ese producto (otro producto, un combo raro, comida preparada distinta, otro sabor u otro ingrediente, producto fresco contra enlatado o en pasabocas), pon indice -1. Es mejor no elegir que elegir algo parecido. Da el tamaño del elegido en unidad base: g, ml o und. Devuelve una elección por cada producto y tienda listados. ${VEG}\n${JSON.stringify(desc)}` }],
     } as any);
     const txt = (r.content.find((b: any) => b.type === "text") as any)?.text || "{}";
     let el: any[] = []; try { el = JSON.parse(txt).elecciones || []; } catch { /* lote sin respuesta */ }
