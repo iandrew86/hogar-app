@@ -1,4 +1,4 @@
-// Comparador de precios: lee precios públicos de D1, Jumbo, Olímpica (VTEX) y Supermú (Shopify)
+// Comparador de precios: lee precios públicos de D1, Jumbo, Olímpica (VTEX) y Supermú y Mundo Huevo (Shopify)
 // solo para los productos del catálogo del hogar. La IA (Claude Haiku 5.5) se usa una sola vez por producto para emparejar;
 // las revisiones siguientes son consulta directa. La corre pg_cron cada 3 días (cabecera x-cron-token) o un miembro desde la app.
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -17,6 +17,7 @@ const TIENDAS: Record<string, Tienda> = {
   jumbo: { tipo: "vtex", host: "https://www.jumbocolombia.com", nombre: "Jumbo" },
   olimpica: { tipo: "vtex", host: "https://www.olimpica.com", nombre: "Olímpica" },
   supermu: { tipo: "shopify", host: "https://supermu.com", nombre: "Supermú" },
+  mundohuevo: { tipo: "shopify", host: "https://mundohuevo.com", nombre: "Mundo Huevo" }, // sede Placita de Flórez
 };
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; hogar-app comparador familiar)", Accept: "application/json" };
 type Cand = { ref: string; nombre: string; precio: number; url: string };
@@ -37,8 +38,16 @@ async function buscar(t: Tienda, q: string): Promise<Cand[]> {
     const d = await getJSON(`${t.host}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(q)}&_from=0&_to=9`);
     return (Array.isArray(d) ? d : []).map((p) => vtexCand(t.host, p)).filter(Boolean) as Cand[];
   }
-  const d = await getJSON(`${t.host}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=10`);
-  return (d?.resources?.results?.products || []).filter((p: any) => p.available !== false)
+  // El buscador de Shopify exige todas las palabras: si no hay resultados, se quita el tamaño y luego se deja solo lo principal
+  const sinTam = q.replace(/\b\d+([.,]\d+)?\s*(g|gr|kg|ml|l|und)?\b/gi, " ").replace(/\s+/g, " ").trim();
+  const intentos = [...new Set([q, sinTam, sinTam.split(" ").filter((w) => w.length > 3).slice(0, 2).join(" "), sinTam.split(" ")[0]])].filter((x) => x.length > 2);
+  let prods: any[] = [];
+  for (const x of intentos) {
+    const d = await getJSON(`${t.host}/search/suggest.json?q=${encodeURIComponent(x)}&resources[type]=product&resources[limit]=10`);
+    prods = (d?.resources?.results?.products || []).filter((p: any) => p.available !== false);
+    if (prods.length) break;
+  }
+  return prods
     .map((p: any) => ({ ref: p.handle, nombre: p.title, precio: Math.round(Number(p.price)), url: `${t.host}/products/${p.handle}` }))
     .filter((c: Cand) => c.precio > 0);
 }
