@@ -113,8 +113,14 @@ const SCHEMA = {
 
 async function emparejar(adm: any, apiKey: string, limite: number) {
   const { data: prods } = await adm.from("productos").select("id,nombre,precio,unidad,categoria,tienda");
-  const { data: hechos } = await adm.from("precios_web").select("producto_id,tienda");
-  const tiene = new Set((hechos || []).map((h: any) => h.producto_id + "|" + h.tienda));
+  const hechos: any[] = []; // por páginas: la API devuelve máximo 1000 filas
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await adm.from("precios_web").select("producto_id,tienda").order("producto_id").order("tienda").range(i, i + 999);
+    if (error) throw error;
+    hechos.push(...data);
+    if (data.length < 1000) break;
+  }
+  const tiene = new Set(hechos.map((h: any) => h.producto_id + "|" + h.tienda));
   const pend = (prods || []).filter((p: any) => Object.keys(TIENDAS).some((t) => !tiene.has(p.id + "|" + t))).slice(0, limite);
   if (!pend.length) return { emparejados: 0, pendientes: 0 };
 
