@@ -107,14 +107,13 @@ function calcDiezmo() {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; localStorage.setItem('h-tab', S.tab); render(); scrollTo(0, 0); });
 $('#m-prev').onclick = async () => { S.mes = mesMover(S.mes, -1); await loadMes(); render(); };
 $('#m-next').onclick = async () => { S.mes = mesMover(S.mes, 1); await loadMes(); render(); };
-$('#fab').onclick = () => S.tab === 'mercado' ? formProducto() : formRapido({ tipo: 'gasto' });
+$('#fab').onclick = () => formProducto();
 
 function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   const [y, m] = S.mes.split('-');
   $('#m-label').textContent = `${MESES[+m - 1]} ${y}`;
-  $('#fab').textContent = S.tab === 'mercado' ? '+ Producto nuevo' : '+ Gasté';
-  $('#fab').classList.toggle('hidden', ['mas', 'deudas', 'como', 'ia'].includes(S.tab));
+  $('#fab').classList.toggle('hidden', S.tab !== 'mercado');
   const na = alertas(); document.querySelector('nav [data-tab=inicio]').classList.toggle('dot', !!(na.atras.length + na.hoy.length));
   $('header').classList.toggle('hidden', !['inicio', 'movs'].includes(S.tab));
   const v = $('#view');
